@@ -1,0 +1,7 @@
+avoid-breaking-exported-api = false
+msrv = "1.75"
+
+# Forbid raw ratatui Color usage outside the theme module so games
+# always go through the semantic Token system. Enforced per-crate via
+# disallowed-methods in the relevant Cargo.toml lints sections.
+disallowed-methods = []
