@@ -1,0 +1,20 @@
+//! Core engine primitives for ASCII Arcade.
+//!
+//! This crate is the headless side of the arcade. It holds the [`Game`] trait,
+//! the event/action model, fixed-step loop machinery, and persistence types.
+//! It has no terminal or render dependencies; that lives in `arcade-ui`.
+//!
+//! The split lets games be unit-tested without spinning up a renderer, and
+//! lets the engine be re-targeted (web, audio-only) in the future.
+//!
+//! # Layout
+//!
+//! - [`event`] — `AppEvent`, `Action`, `KeyBinding`
+//! - [`game`] — `Game`, `GameMeta`, `GameId`, outcomes (added in Phase 1)
+//! - [`loop_`] — `FixedStepLoop` accumulator
+//! - [`rng`] — seedable RNG wrapper
+//! - [`score`] — `HighScore`, `Leaderboard`
+//! - [`achievement`] — `Achievement`, `Trigger`
+//! - [`error`] — crate error type
+
+#![doc(html_root_url = "https://docs.rs/arcade-core")]
