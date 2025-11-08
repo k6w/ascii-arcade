@@ -1,0 +1,27 @@
+[package]
+name = "arcade-games"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+description = "Game implementations for ASCII Arcade: 25+ titles spanning arcade, puzzle, board, card, and roguelike genres."
+keywords = ["games", "tetris", "snake", "sudoku", "wordle"]
+categories = ["games"]
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# Optional UCI engine subprocess for Chess (kept off by default so the
+# default binary stays single-file and self-contained).
+chess-engine = []
+
+[dependencies]
+arcade-core = { path = "../arcade-core" }
+arcade-ui   = { path = "../arcade-ui" }
+# Per-game logic deps land in their respective Phase 7/8 commits.
