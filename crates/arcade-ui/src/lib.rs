@@ -1,0 +1,23 @@
+//! Terminal UI runtime for ASCII Arcade.
+//!
+//! This crate owns everything that talks to the terminal: the [`runtime`]
+//! main loop, the [`terminal`] init/restore guard with panic hook, the
+//! [`input`] thread, the [`theme`] palette resolver, the [`keymap`] loader,
+//! the [`persistence`] layer, the shared [`widgets`], and the [`hub`]
+//! screen state machine.
+//!
+//! It depends on [`arcade-core`] for the headless `Game` trait and event
+//! model, and on `ratatui` + `crossterm` for rendering and input.
+//!
+//! # Module layout (filled in across Phase 2–4)
+//!
+//! - [`terminal`] — raw mode, alt screen, panic hook, capability probe
+//! - [`runtime`] — fixed-step + render loop, screen stack, dispatch
+//! - [`input`] — input thread + event normalization
+//! - [`theme`] — `Token`, `Theme`, capability-tier downgrade
+//! - [`glyph`] — Unicode/ASCII pair primitive
+//! - [`config`] — `Settings` loader (settings.toml)
+//! - [`keymap`] — `Keymap` loader (keymap.toml)
+//! - [`persistence`] — `state.json` reader/writer (atomic)
+//! - [`widgets`] — Grid, ScorePanel, Modal, PauseOverlay, HelpBar, MenuList, Toast
+//! - [`hub`] — main menu, settings, theme, keybind, scores, achievements, about

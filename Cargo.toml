@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/arcade-core",
+    "crates/arcade-ui",
 ]
 
 [workspace.package]
