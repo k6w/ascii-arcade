@@ -4,7 +4,10 @@ members = [
     "crates/arcade-core",
     "crates/arcade-ui",
     "crates/arcade-games",
+    "crates/arcade-cli",
 ]
+
+default-members = ["crates/arcade-cli"]
 
 [workspace.package]
 version = "0.1.0"

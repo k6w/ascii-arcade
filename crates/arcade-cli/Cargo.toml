@@ -1,0 +1,30 @@
+[package]
+name = "arcade-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+description = "ASCII Arcade — a cross-platform terminal game collection with 25+ games."
+keywords = ["arcade", "tui", "terminal", "games", "cli"]
+categories = ["games", "command-line-utilities"]
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "arcade"
+path = "src/main.rs"
+
+[features]
+default = []
+chess-engine = ["arcade-games/chess-engine"]
+
+[dependencies]
+arcade-core  = { path = "../arcade-core" }
+arcade-ui    = { path = "../arcade-ui" }
+arcade-games = { path = "../arcade-games" }
+# clap and friends land in Phase 5.
