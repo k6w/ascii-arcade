@@ -44,7 +44,8 @@ struct_excessive_bools = "allow"
 too_many_lines = "allow"
 
 [workspace.dependencies]
-# Populated as member crates are added in subsequent commits.
+thiserror = "2"
+# More entries added as Phase 1+ commits introduce them.
 
 [profile.release]
 lto = "thin"

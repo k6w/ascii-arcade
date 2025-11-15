@@ -16,4 +16,4 @@ categories = ["games", "command-line-utilities"]
 workspace = true
 
 [dependencies]
-# Populated by Phase 1 commits.
+thiserror = { workspace = true }

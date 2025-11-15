@@ -18,3 +18,7 @@
 //! - [`error`] — crate error type
 
 #![doc(html_root_url = "https://docs.rs/arcade-core")]
+
+pub mod error;
+
+pub use error::{Error, Result};
