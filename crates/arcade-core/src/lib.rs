@@ -20,5 +20,9 @@
 #![doc(html_root_url = "https://docs.rs/arcade-core")]
 
 pub mod error;
+pub mod loop_;
+pub mod time;
 
 pub use error::{Error, Result};
+pub use loop_::FixedStepLoop;
+pub use time::{FrameTime, Tick};
