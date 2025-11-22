@@ -21,8 +21,10 @@
 
 pub mod error;
 pub mod loop_;
+pub mod rng;
 pub mod time;
 
 pub use error::{Error, Result};
 pub use loop_::FixedStepLoop;
+pub use rng::Rng;
 pub use time::{FrameTime, Tick};
