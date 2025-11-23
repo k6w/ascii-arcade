@@ -20,11 +20,13 @@
 #![doc(html_root_url = "https://docs.rs/arcade-core")]
 
 pub mod error;
+pub mod event;
 pub mod loop_;
 pub mod rng;
 pub mod time;
 
 pub use error::{Error, Result};
+pub use event::{Action, AppEvent, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseKind};
 pub use loop_::FixedStepLoop;
 pub use rng::Rng;
 pub use time::{FrameTime, Tick};
