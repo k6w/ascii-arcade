@@ -29,6 +29,7 @@ use crate::time::Tick;
 /// uniqueness across the full lineup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
 pub struct GameId(pub &'static str);
 
 impl GameId {

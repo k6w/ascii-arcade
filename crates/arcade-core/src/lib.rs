@@ -19,6 +19,7 @@
 
 #![doc(html_root_url = "https://docs.rs/arcade-core")]
 
+pub mod achievement;
 pub mod error;
 pub mod event;
 pub mod game;
@@ -28,6 +29,7 @@ pub mod rng;
 pub mod score;
 pub mod time;
 
+pub use achievement::{AchievementId, Definition as AchievementDefinition, Trigger, Unlock};
 pub use error::{Error, Result};
 pub use event::{Action, AppEvent, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseKind};
 pub use game::{EventOutcome, Game, GameId, GameMeta, Genre, SessionResult, Tier, UpdateOutcome};
