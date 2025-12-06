@@ -15,7 +15,12 @@ categories = ["games", "command-line-utilities"]
 [lints]
 workspace = true
 
+[features]
+default = []
+serde = ["dep:serde"]
+
 [dependencies]
 thiserror    = { workspace = true }
 rand         = { workspace = true }
 rand_xoshiro = { workspace = true }
+serde        = { workspace = true, optional = true }

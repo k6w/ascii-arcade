@@ -28,6 +28,7 @@ use crate::time::Tick;
 /// `"connect-four"`, `"black-jack"`). The static registry guarantees
 /// uniqueness across the full lineup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GameId(pub &'static str);
 
 impl GameId {
@@ -46,6 +47,7 @@ impl std::fmt::Display for GameId {
 
 /// Coarse-grained category, used for organizing the hub menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Tier {
     /// Tier-1 launch lineup — the polished core set.
     One,
@@ -55,6 +57,7 @@ pub enum Tier {
 
 /// Genre tag for filtering / grouping. Multiple genres may be assigned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Genre {
     Arcade,
     Puzzle,
@@ -130,6 +133,7 @@ pub enum UpdateOutcome {
 
 /// Whether a session ended in success or failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SessionResult {
     Won,
     Lost,

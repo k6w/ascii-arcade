@@ -47,6 +47,7 @@ too_many_lines = "allow"
 thiserror     = "2"
 rand          = "0.9"
 rand_xoshiro  = "0.7"
+serde         = { version = "1", features = ["derive"] }
 # More entries added as Phase 1+ commits introduce them.
 
 [profile.release]

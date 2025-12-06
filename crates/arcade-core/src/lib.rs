@@ -25,6 +25,7 @@ pub mod game;
 pub mod keybinding;
 pub mod loop_;
 pub mod rng;
+pub mod score;
 pub mod time;
 
 pub use error::{Error, Result};
@@ -33,4 +34,5 @@ pub use game::{EventOutcome, Game, GameId, GameMeta, Genre, SessionResult, Tier,
 pub use keybinding::KeyBinding;
 pub use loop_::FixedStepLoop;
 pub use rng::Rng;
+pub use score::{HighScore, Leaderboard, Timestamp};
 pub use time::{FrameTime, Tick};
