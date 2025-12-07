@@ -20,6 +20,7 @@
 use std::num::NonZeroU32;
 
 use crate::event::{Action, AppEvent};
+use crate::rng::Rng;
 use crate::time::Tick;
 
 /// Stable identifier for a game, used in routing, persistence, and CLI args.
@@ -152,6 +153,26 @@ impl UpdateOutcome {
     }
 }
 
+/// Per-session game context the runtime threads through trait methods.
+///
+/// Core fields only. UI-facing context (settings, keymap, theme, score
+/// sink) lives in `arcade-ui` and wraps this struct. Holding `Rng` here
+/// lets game logic stay deterministic without the trait dragging in any
+/// UI types.
+#[derive(Debug)]
+pub struct GameCtx<'a> {
+    /// Seedable RNG for the run. Recorded seed surfaces in the game-over
+    /// screen so the player can replay an interesting board.
+    pub rng: &'a mut Rng,
+}
+
+impl<'a> GameCtx<'a> {
+    /// Build a context from a borrowed RNG.
+    pub fn new(rng: &'a mut Rng) -> Self {
+        Self { rng }
+    }
+}
+
 /// The headless half of the game contract.
 ///
 /// The render half lives on `arcade-ui::RenderableGame`, which extends this
@@ -163,34 +184,30 @@ pub trait Game: Send {
     fn meta(&self) -> &GameMeta;
 
     /// Called once before the first event/tick.
-    ///
-    /// `ctx` is intentionally minimal here — the runtime owns the heavier
-    /// `GameCtx` aggregate (settings, keymap, score sink, …) and passes
-    /// it on subsequent calls.
-    fn init(&mut self) -> crate::Result<()> {
+    fn init(&mut self, _ctx: &mut GameCtx<'_>) -> crate::Result<()> {
         Ok(())
     }
 
     /// React to an input event. Returning [`EventOutcome::Bubble`] gives
     /// the runtime a chance to handle hub-global keys.
-    fn handle_event(&mut self, event: &AppEvent) -> EventOutcome;
+    fn handle_event(&mut self, event: &AppEvent, ctx: &mut GameCtx<'_>) -> EventOutcome;
 
     /// Translated semantic action from the keymap. Most games override
     /// this and ignore [`Game::handle_event`]; the default implementation
     /// matches the keymap's translated action.
-    fn handle_action(&mut self, _action: Action) -> EventOutcome {
+    fn handle_action(&mut self, _action: Action, _ctx: &mut GameCtx<'_>) -> EventOutcome {
         EventOutcome::Bubble
     }
 
     /// Advance simulation by one fixed tick. Only called for games whose
     /// `meta().tick_hz` is `Some(_)`.
-    fn update(&mut self, _tick: Tick) -> UpdateOutcome {
+    fn update(&mut self, _tick: Tick, _ctx: &mut GameCtx<'_>) -> UpdateOutcome {
         UpdateOutcome::Continue
     }
 
     /// Called once when the player exits or the game finishes. Always
     /// invoked; runtime panics route through here for cleanup.
-    fn dispose(&mut self) {}
+    fn dispose(&mut self, _ctx: &mut GameCtx<'_>) {}
 }
 
 #[cfg(test)]
