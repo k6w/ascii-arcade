@@ -21,3 +21,9 @@
 //! - [`persistence`] — `state.json` reader/writer (atomic)
 //! - [`widgets`] — Grid, ScorePanel, Modal, PauseOverlay, HelpBar, MenuList, Toast
 //! - [`hub`] — main menu, settings, theme, keybind, scores, achievements, about
+
+pub mod capabilities;
+pub mod terminal;
+
+pub use capabilities::{Capabilities, ColorTier};
+pub use terminal::{init as terminal_init, restore as terminal_restore, ArcadeTerminal, TerminalGuard};

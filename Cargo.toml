@@ -44,11 +44,14 @@ struct_excessive_bools = "allow"
 too_many_lines = "allow"
 
 [workspace.dependencies]
-thiserror     = "2"
-rand          = "0.9"
-rand_xoshiro  = "0.7"
-serde         = { version = "1", features = ["derive"] }
-# More entries added as Phase 1+ commits introduce them.
+thiserror         = "2"
+rand              = "0.9"
+rand_xoshiro      = "0.7"
+serde             = { version = "1", features = ["derive"] }
+ratatui           = "0.29"
+crossterm         = "0.29"
+crossbeam-channel = "0.5"
+# More entries added as later commits introduce them.
 
 [profile.release]
 lto = "thin"
