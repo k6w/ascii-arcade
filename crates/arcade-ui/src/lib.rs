@@ -23,7 +23,9 @@
 //! - [`hub`] — main menu, settings, theme, keybind, scores, achievements, about
 
 pub mod capabilities;
+pub mod input;
 pub mod terminal;
 
 pub use capabilities::{Capabilities, ColorTier};
+pub use input::{spawn as spawn_input_thread, InputHandle};
 pub use terminal::{init as terminal_init, restore as terminal_restore, ArcadeTerminal, TerminalGuard};
