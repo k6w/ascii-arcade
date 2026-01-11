@@ -31,3 +31,8 @@ pub use capabilities::{Capabilities, ColorTier};
 pub use input::{spawn as spawn_input_thread, InputHandle};
 pub use runtime::{Runtime, RuntimeConfig, RuntimeCtx, Screen, ScreenOutcome};
 pub use terminal::{init as terminal_init, restore as terminal_restore, ArcadeTerminal, TerminalGuard};
+
+/// Re-export of [`ratatui`] so games and the CLI can pull every render
+/// type from a single dependency. Pin the version in arcade-ui, not in
+/// every consumer.
+pub use ratatui;
