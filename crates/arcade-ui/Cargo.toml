@@ -20,4 +20,7 @@ arcade-core       = { path = "../arcade-core", features = ["serde"] }
 ratatui           = { workspace = true }
 crossterm         = { workspace = true }
 crossbeam-channel = { workspace = true }
-# directories, serde, toml etc. are added in Phase 3 commits.
+directories       = { workspace = true }
+serde             = { workspace = true }
+serde_json        = { workspace = true }
+toml              = { workspace = true }

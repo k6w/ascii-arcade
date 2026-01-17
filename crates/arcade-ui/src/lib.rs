@@ -24,12 +24,16 @@
 
 pub mod capabilities;
 pub mod input;
+pub mod paths;
 pub mod runtime;
+pub mod settings;
 pub mod terminal;
 
 pub use capabilities::{Capabilities, ColorTier};
 pub use input::{spawn as spawn_input_thread, InputHandle};
+pub use paths::{atomic_write, Paths};
 pub use runtime::{Runtime, RuntimeConfig, RuntimeCtx, Screen, ScreenOutcome};
+pub use settings::{ColorOverride, GlyphMode, Settings, SETTINGS_VERSION};
 pub use terminal::{init as terminal_init, restore as terminal_restore, ArcadeTerminal, TerminalGuard};
 
 /// Re-export of [`ratatui`] so games and the CLI can pull every render
