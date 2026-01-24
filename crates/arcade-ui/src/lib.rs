@@ -24,6 +24,7 @@
 
 pub mod capabilities;
 pub mod input;
+pub mod keymap;
 pub mod paths;
 pub mod runtime;
 pub mod settings;
@@ -34,6 +35,7 @@ pub use capabilities::{Capabilities, ColorTier};
 pub use input::{spawn as spawn_input_thread, InputHandle};
 pub use paths::{atomic_write, Paths};
 pub use runtime::{Runtime, RuntimeConfig, RuntimeCtx, Screen, ScreenOutcome};
+pub use keymap::{default_file as default_keymap_file, Keymap, KeymapFile, ScopeBindings};
 pub use settings::{ColorOverride, GlyphMode, Settings, SETTINGS_VERSION};
 pub use theme::{Palette, Theme, ThemeRegistry, Token};
 pub use terminal::{init as terminal_init, restore as terminal_restore, ArcadeTerminal, TerminalGuard};
