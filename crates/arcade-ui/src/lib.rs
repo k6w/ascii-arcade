@@ -23,6 +23,7 @@
 //! - [`hub`] — main menu, settings, theme, keybind, scores, achievements, about
 
 pub mod capabilities;
+pub mod glyph;
 pub mod input;
 pub mod keymap;
 pub mod paths;
@@ -32,6 +33,7 @@ pub mod terminal;
 pub mod theme;
 
 pub use capabilities::{Capabilities, ColorTier};
+pub use glyph::Glyph;
 pub use input::{spawn as spawn_input_thread, InputHandle};
 pub use paths::{atomic_write, Paths};
 pub use runtime::{Runtime, RuntimeConfig, RuntimeCtx, Screen, ScreenOutcome};
