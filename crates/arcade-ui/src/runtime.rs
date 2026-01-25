@@ -26,8 +26,13 @@ use arcade_core::{AppEvent, FixedStepLoop, FrameTime, Rng, Tick};
 use ratatui::layout::Rect;
 use ratatui::Frame;
 
+use crate::capabilities::Capabilities;
 use crate::input::{spawn as spawn_input, InputHandle};
+use crate::keymap::{self, Keymap};
+use crate::paths::Paths;
+use crate::settings::Settings;
 use crate::terminal::{init as terminal_init, TerminalGuard};
+use crate::theme::{Theme, ThemeRegistry};
 
 /// Trait implemented by any "screen" the runtime can drive: hub menu, game,
 /// settings dialog, etc. Game implementors typically wrap an
@@ -73,11 +78,18 @@ impl std::fmt::Debug for ScreenOutcome {
     }
 }
 
-/// Context the runtime threads through Screen methods. Holds the run-wide
-/// RNG and per-frame time. Phase 3 expands this with theme/keymap/etc.
+/// Context the runtime threads through Screen methods.
+///
+/// Holds everything a screen needs at draw/dispatch time without taking
+/// ownership of any of it. Lifetimes are tied to a single call so the
+/// runtime can keep mutating its own state between dispatches.
 pub struct RuntimeCtx<'a> {
     pub rng: &'a mut Rng,
     pub frame_time: FrameTime,
+    pub settings: &'a Settings,
+    pub theme: &'a Theme,
+    pub keymap: &'a Keymap,
+    pub capabilities: Capabilities,
 }
 
 impl std::fmt::Debug for RuntimeCtx<'_> {
@@ -85,6 +97,8 @@ impl std::fmt::Debug for RuntimeCtx<'_> {
         f.debug_struct("RuntimeCtx")
             .field("rng_seed", &self.rng.seed())
             .field("frame_time", &self.frame_time)
+            .field("theme", &self.theme.name)
+            .field("scope_count", &self.keymap.scope_count())
             .finish()
     }
 }
@@ -111,11 +125,28 @@ pub struct Runtime {
     event_rx: crossbeam_channel::Receiver<AppEvent>,
     config: RuntimeConfig,
     rng: Rng,
+    settings: Settings,
+    theme_registry: ThemeRegistry,
+    keymap: Keymap,
+    capabilities: Capabilities,
 }
 
 impl Runtime {
-    /// Build a runtime: install panic hook, set up terminal, spawn input thread.
+    /// Build a runtime: install panic hook, set up terminal, spawn input
+    /// thread, load settings/keymap/theme.
+    ///
+    /// On the first run (no config files yet) defaults are used. Parse
+    /// errors in user-edited config files are surfaced as `io::Error`
+    /// because we don't want to enter raw mode with a corrupt config.
     pub fn new(config: RuntimeConfig) -> std::io::Result<Self> {
+        // Load config BEFORE entering raw mode so any parse error reports
+        // cleanly to the user's normal terminal.
+        let paths = Paths::resolve()?;
+        let settings = Settings::load(&paths).map_err(|e| std::io::Error::other(e.to_string()))?;
+        let keymap = keymap::load(&paths).map_err(|e| std::io::Error::other(e.to_string()))?;
+        let theme_registry = ThemeRegistry::bundled();
+        let capabilities = Capabilities::detect();
+
         let terminal_guard = terminal_init()?;
         let (input_handle, event_rx) = spawn_input();
         let rng = match config.seed {
@@ -128,6 +159,10 @@ impl Runtime {
             event_rx,
             config,
             rng,
+            settings,
+            theme_registry,
+            keymap,
+            capabilities,
         })
     }
 
@@ -150,7 +185,18 @@ impl Runtime {
                 if matches!(ev, AppEvent::Shutdown) {
                     break 'outer;
                 }
-                let mut ctx = RuntimeCtx { rng: &mut self.rng, frame_time };
+                let theme = self
+                    .theme_registry
+                    .get(&self.settings.theme)
+                    .unwrap_or_else(|| self.theme_registry.default_theme());
+                let mut ctx = RuntimeCtx {
+                    rng: &mut self.rng,
+                    frame_time,
+                    settings: &self.settings,
+                    theme,
+                    keymap: &self.keymap,
+                    capabilities: self.capabilities,
+                };
                 match screen.handle_event(&ev, &mut ctx) {
                     ScreenOutcome::Continue => {}
                     ScreenOutcome::Replace(next) => {
@@ -169,7 +215,18 @@ impl Runtime {
                     ticks.push(t);
                 }
                 for t in ticks {
-                    let mut ctx = RuntimeCtx { rng: &mut self.rng, frame_time };
+                    let theme = self
+                    .theme_registry
+                    .get(&self.settings.theme)
+                    .unwrap_or_else(|| self.theme_registry.default_theme());
+                let mut ctx = RuntimeCtx {
+                    rng: &mut self.rng,
+                    frame_time,
+                    settings: &self.settings,
+                    theme,
+                    keymap: &self.keymap,
+                    capabilities: self.capabilities,
+                };
                     match screen.update(t, &mut ctx) {
                         ScreenOutcome::Continue => {}
                         ScreenOutcome::Replace(next) => {
@@ -188,7 +245,18 @@ impl Runtime {
             })?;
             term.draw(|f| {
                 let area = f.area();
-                let mut ctx = RuntimeCtx { rng: &mut self.rng, frame_time };
+                let theme = self
+                    .theme_registry
+                    .get(&self.settings.theme)
+                    .unwrap_or_else(|| self.theme_registry.default_theme());
+                let mut ctx = RuntimeCtx {
+                    rng: &mut self.rng,
+                    frame_time,
+                    settings: &self.settings,
+                    theme,
+                    keymap: &self.keymap,
+                    capabilities: self.capabilities,
+                };
                 screen.render(f, area, &mut ctx);
             })?;
 
@@ -216,6 +284,11 @@ impl std::fmt::Debug for Runtime {
             .field("input_running", &self.input_handle.is_some())
             .field("event_rx_len", &self.event_rx.len())
             .field("terminal_guard", &self.terminal_guard)
+            .field("theme", &self.settings.theme)
+            .field("theme_count", &self.theme_registry.all().len())
+            .field("scope_count", &self.keymap.scope_count())
+            .field("capabilities", &self.capabilities)
             .finish()
     }
 }
+
