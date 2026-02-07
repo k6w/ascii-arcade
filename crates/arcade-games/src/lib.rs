@@ -2,7 +2,7 @@
 //!
 //! Each game is a module under this crate. They are statically registered
 //! into a single `GameFactory` table consumed by the hub and CLI; see the
-//! [`registry`] module (added in Phase 6) for the discovery mechanism.
+//! `registry` module (added in Phase 6) for the discovery mechanism.
 //!
 //! # Tier 1 (16 games — Phase 7)
 //!
@@ -19,3 +19,5 @@
 //!
 //! See `docs/ADDING_A_GAME.md` for the template and registration walkthrough
 //! (added in Phase 6).
+
+pub mod snake;
