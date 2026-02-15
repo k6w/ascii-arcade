@@ -60,11 +60,17 @@ pub trait Screen {
 
 /// Outcome of `Screen::handle_event` and `Screen::update`.
 pub enum ScreenOutcome {
-    /// Keep running.
+    /// Keep running this screen.
     Continue,
-    /// Replace the current screen with `next`.
+    /// Push a new screen on top of this one. The current screen is paused;
+    /// popping it returns control here (commonly: hub pushes a game).
+    Push(Box<dyn Screen>),
+    /// Pop this screen off the stack. If the stack becomes empty, the
+    /// runtime exits.
+    Pop,
+    /// Replace the current screen in place.
     Replace(Box<dyn Screen>),
-    /// Quit the runtime entirely.
+    /// Quit the runtime entirely, regardless of stack depth.
     Quit,
 }
 
@@ -72,6 +78,8 @@ impl std::fmt::Debug for ScreenOutcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Continue => f.write_str("ScreenOutcome::Continue"),
+            Self::Push(_) => f.write_str("ScreenOutcome::Push(<screen>)"),
+            Self::Pop => f.write_str("ScreenOutcome::Pop"),
             Self::Replace(_) => f.write_str("ScreenOutcome::Replace(<screen>)"),
             Self::Quit => f.write_str("ScreenOutcome::Quit"),
         }
@@ -166,48 +174,61 @@ impl Runtime {
         })
     }
 
-    /// Drive the given screen until it returns [`ScreenOutcome::Quit`] or
-    /// the input thread shuts down.
-    pub fn run(mut self, mut screen: Box<dyn Screen>) -> std::io::Result<()> {
-        let frame_budget = Duration::from_micros(1_000_000 / u64::from(self.config.render_fps.max(1)));
-        let mut loop_ = screen.tick_hz().map(FixedStepLoop::new);
+    /// Drive a screen stack until it empties or [`ScreenOutcome::Quit`]
+    /// is returned. Push pauses the caller; Pop resumes them. The first
+    /// argument is the bottom-of-stack screen (typically the hub).
+    pub fn run(mut self, root: Box<dyn Screen>) -> std::io::Result<()> {
+        let frame_budget =
+            Duration::from_micros(1_000_000 / u64::from(self.config.render_fps.max(1)));
+        let mut stack: Vec<Box<dyn Screen>> = vec![root];
+        let mut loop_ = stack.last().and_then(|s| s.tick_hz()).map(FixedStepLoop::new);
         let mut frame_time = FrameTime::first(Instant::now());
         let mut prev_frame = Instant::now();
 
         'outer: loop {
+            if stack.is_empty() {
+                break 'outer;
+            }
             let frame_start = Instant::now();
             frame_time = frame_time.advance(frame_start);
             let elapsed = frame_start.saturating_duration_since(prev_frame);
             prev_frame = frame_start;
 
             // 1. Drain pending events without blocking.
+            let mut stack_changed = false;
             while let Ok(ev) = self.event_rx.try_recv() {
                 if matches!(ev, AppEvent::Shutdown) {
                     break 'outer;
                 }
-                let theme = self
-                    .theme_registry
-                    .get(&self.settings.theme)
-                    .unwrap_or_else(|| self.theme_registry.default_theme());
-                let mut ctx = RuntimeCtx {
-                    rng: &mut self.rng,
-                    frame_time,
-                    settings: &self.settings,
-                    theme,
-                    keymap: &self.keymap,
-                    capabilities: self.capabilities,
+                let outcome = {
+                    let theme = self
+                        .theme_registry
+                        .get(&self.settings.theme)
+                        .unwrap_or_else(|| self.theme_registry.default_theme());
+                    let mut ctx = RuntimeCtx {
+                        rng: &mut self.rng,
+                        frame_time,
+                        settings: &self.settings,
+                        theme,
+                        keymap: &self.keymap,
+                        capabilities: self.capabilities,
+                    };
+                    let Some(top) = stack.last_mut() else { break 'outer };
+                    top.handle_event(&ev, &mut ctx)
                 };
-                match screen.handle_event(&ev, &mut ctx) {
-                    ScreenOutcome::Continue => {}
-                    ScreenOutcome::Replace(next) => {
-                        screen = next;
-                        loop_ = screen.tick_hz().map(FixedStepLoop::new);
+                if apply_outcome(&mut stack, outcome) {
+                    stack_changed = true;
+                    if stack.is_empty() {
+                        break 'outer;
                     }
-                    ScreenOutcome::Quit => break 'outer,
                 }
+            }
+            if stack_changed {
+                loop_ = stack.last().and_then(|s| s.tick_hz()).map(FixedStepLoop::new);
             }
 
             // 2. Pump fixed-step updates for tick-driven screens.
+            let mut quit_after_update = false;
             if let Some(l) = loop_.as_mut() {
                 l.add(elapsed);
                 let mut ticks: Vec<Tick> = Vec::new();
@@ -215,40 +236,46 @@ impl Runtime {
                     ticks.push(t);
                 }
                 for t in ticks {
-                    let theme = self
-                    .theme_registry
-                    .get(&self.settings.theme)
-                    .unwrap_or_else(|| self.theme_registry.default_theme());
-                let mut ctx = RuntimeCtx {
-                    rng: &mut self.rng,
-                    frame_time,
-                    settings: &self.settings,
-                    theme,
-                    keymap: &self.keymap,
-                    capabilities: self.capabilities,
-                };
-                    match screen.update(t, &mut ctx) {
-                        ScreenOutcome::Continue => {}
-                        ScreenOutcome::Replace(next) => {
-                            screen = next;
-                            loop_ = screen.tick_hz().map(FixedStepLoop::new);
-                            break;
+                    let outcome = {
+                        let theme = self
+                            .theme_registry
+                            .get(&self.settings.theme)
+                            .unwrap_or_else(|| self.theme_registry.default_theme());
+                        let mut ctx = RuntimeCtx {
+                            rng: &mut self.rng,
+                            frame_time,
+                            settings: &self.settings,
+                            theme,
+                            keymap: &self.keymap,
+                            capabilities: self.capabilities,
+                        };
+                        let Some(top) = stack.last_mut() else { break };
+                        top.update(t, &mut ctx)
+                    };
+                    if apply_outcome(&mut stack, outcome) {
+                        loop_ = stack.last().and_then(|s| s.tick_hz()).map(FixedStepLoop::new);
+                        if stack.is_empty() {
+                            quit_after_update = true;
                         }
-                        ScreenOutcome::Quit => break 'outer,
+                        break;
                     }
                 }
             }
+            if quit_after_update {
+                break 'outer;
+            }
 
             // 3. Render one frame.
-            let term = self.terminal_guard.terminal_mut().ok_or_else(|| {
-                std::io::Error::other("terminal already taken from guard")
-            })?;
+            let term = self
+                .terminal_guard
+                .terminal_mut()
+                .ok_or_else(|| std::io::Error::other("terminal already taken from guard"))?;
+            let theme = self
+                .theme_registry
+                .get(&self.settings.theme)
+                .unwrap_or_else(|| self.theme_registry.default_theme());
             term.draw(|f| {
                 let area = f.area();
-                let theme = self
-                    .theme_registry
-                    .get(&self.settings.theme)
-                    .unwrap_or_else(|| self.theme_registry.default_theme());
                 let mut ctx = RuntimeCtx {
                     rng: &mut self.rng,
                     frame_time,
@@ -257,7 +284,9 @@ impl Runtime {
                     keymap: &self.keymap,
                     capabilities: self.capabilities,
                 };
-                screen.render(f, area, &mut ctx);
+                if let Some(top) = stack.last_mut() {
+                    top.render(f, area, &mut ctx);
+                }
             })?;
 
             // 4. Sleep to maintain the frame budget.
@@ -273,6 +302,31 @@ impl Runtime {
             h.shutdown();
         }
         Ok(())
+    }
+}
+
+/// Apply a screen outcome to the stack. Returns true if the active screen
+/// changed (caller refreshes the fixed-step loop). Quit empties the stack.
+fn apply_outcome(stack: &mut Vec<Box<dyn Screen>>, outcome: ScreenOutcome) -> bool {
+    match outcome {
+        ScreenOutcome::Continue => false,
+        ScreenOutcome::Push(next) => {
+            stack.push(next);
+            true
+        }
+        ScreenOutcome::Pop => {
+            stack.pop();
+            true
+        }
+        ScreenOutcome::Replace(next) => {
+            stack.pop();
+            stack.push(next);
+            true
+        }
+        ScreenOutcome::Quit => {
+            stack.clear();
+            true
+        }
     }
 }
 

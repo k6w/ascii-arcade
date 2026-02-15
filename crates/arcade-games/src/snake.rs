@@ -176,7 +176,7 @@ impl Screen for Snake {
         let AppEvent::Key(k) = event else {
             return ScreenOutcome::Continue;
         };
-        // Quit-arcade always works (Ctrl+C).
+        // Quit-arcade always works (Ctrl+C) — pops past every screen.
         if matches!(k.code, KeyCode::Char('c')) && k.modifiers.ctrl {
             return ScreenOutcome::Quit;
         }
@@ -187,7 +187,7 @@ impl Screen for Snake {
         // Direct fallbacks for the small set of unbound keys.
         if let KeyCode::Char(c) = k.code {
             match c.to_ascii_lowercase() {
-                'q' => return ScreenOutcome::Quit,
+                'q' => return ScreenOutcome::Pop,
                 'p' => self.toggle_pause(),
                 'r' if self.phase == Phase::Dead => self.restart(ctx.rng),
                 _ => {}
@@ -329,7 +329,8 @@ fn apply_action(snake: &mut Snake, action: Action, ctx: &mut RuntimeCtx<'_>) -> 
         Action::MoveRight => snake.try_set_dir(Dir::Right),
         Action::Pause => snake.toggle_pause(),
         Action::Restart if snake.phase == Phase::Dead => snake.restart(ctx.rng),
-        Action::QuitGame | Action::QuitArcade => return ScreenOutcome::Quit,
+        Action::QuitGame => return ScreenOutcome::Pop,
+        Action::QuitArcade => return ScreenOutcome::Quit,
         _ => {}
     }
     ScreenOutcome::Continue
