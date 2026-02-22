@@ -20,4 +20,7 @@
 //! See `docs/ADDING_A_GAME.md` for the template and registration walkthrough
 //! (added in Phase 6).
 
+pub mod registry;
 pub mod snake;
+
+pub use registry::GAMES;

@@ -1,0 +1,59 @@
+//! Static registry of every playable game.
+//!
+//! Hand-rolled `pub static GAMES: &[GameFactory]` table — the documented
+//! fallback when `inventory`-based auto-registration isn't desired or
+//! doesn't work on a target platform. Each entry carries a tiny named
+//! `*_create` factory so the table itself is `&'static`.
+
+use arcade_core::{GameId, Genre, Rng, Tier};
+use arcade_ui::{runtime::Screen, GameFactory};
+
+use crate::snake;
+
+fn snake_create(rng: &mut Rng) -> Box<dyn Screen> {
+    Box::new(snake::Snake::new(rng))
+}
+
+/// Every game in the arcade. Order is the order shown in the hub menu —
+/// keep it stable so high-score files don't reshuffle.
+pub static GAMES: &[GameFactory] = &[
+    GameFactory {
+        id: GameId("snake"),
+        title: "Snake",
+        blurb: "Eat the food, grow longer, never bite yourself. Toroidal board, 12 Hz.",
+        tier: Tier::One,
+        genres: &[Genre::Arcade],
+        create: snake_create,
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_is_non_empty() {
+        assert!(!GAMES.is_empty());
+    }
+
+    #[test]
+    fn ids_are_unique() {
+        let mut seen: Vec<&str> = GAMES.iter().map(|g| g.id.as_str()).collect();
+        seen.sort_unstable();
+        let original_len = seen.len();
+        seen.dedup();
+        assert_eq!(seen.len(), original_len, "duplicate GameId in GAMES");
+    }
+
+    #[test]
+    fn ids_are_kebab_case_ascii() {
+        for g in GAMES {
+            let id = g.id.as_str();
+            assert!(!id.is_empty(), "empty id");
+            assert!(
+                id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+                "id {id} must be lowercase + digits + dashes only"
+            );
+        }
+    }
+}
