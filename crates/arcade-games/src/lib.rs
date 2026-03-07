@@ -22,5 +22,6 @@
 
 pub mod registry;
 pub mod snake;
+pub mod twenty_forty_eight;
 
 pub use registry::GAMES;

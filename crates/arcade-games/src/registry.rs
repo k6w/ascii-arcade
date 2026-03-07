@@ -8,10 +8,14 @@
 use arcade_core::{GameId, Genre, Rng, Tier};
 use arcade_ui::{runtime::Screen, GameFactory};
 
-use crate::snake;
+use crate::{snake, twenty_forty_eight};
 
 fn snake_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(snake::Snake::new(rng))
+}
+
+fn twenty_forty_eight_create(rng: &mut Rng) -> Box<dyn Screen> {
+    Box::new(twenty_forty_eight::TwentyFortyEight::new(rng))
 }
 
 /// Every game in the arcade. Order is the order shown in the hub menu —
@@ -24,6 +28,14 @@ pub static GAMES: &[GameFactory] = &[
         tier: Tier::One,
         genres: &[Genre::Arcade],
         create: snake_create,
+    },
+    GameFactory {
+        id: GameId("2048"),
+        title: "2048",
+        blurb: "Slide and merge powers of two. Reach the 2048 tile to win — or chase a high score.",
+        tier: Tier::One,
+        genres: &[Genre::Puzzle],
+        create: twenty_forty_eight_create,
     },
 ];
 
