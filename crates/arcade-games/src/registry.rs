@@ -8,7 +8,7 @@
 use arcade_core::{GameId, Genre, Rng, Tier};
 use arcade_ui::{runtime::Screen, GameFactory};
 
-use crate::{snake, twenty_forty_eight};
+use crate::{minesweeper, snake, twenty_forty_eight};
 
 fn snake_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(snake::Snake::new(rng))
@@ -16,6 +16,10 @@ fn snake_create(rng: &mut Rng) -> Box<dyn Screen> {
 
 fn twenty_forty_eight_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(twenty_forty_eight::TwentyFortyEight::new(rng))
+}
+
+fn minesweeper_create(rng: &mut Rng) -> Box<dyn Screen> {
+    Box::new(minesweeper::Minesweeper::new(rng))
 }
 
 /// Every game in the arcade. Order is the order shown in the hub menu —
@@ -36,6 +40,14 @@ pub static GAMES: &[GameFactory] = &[
         tier: Tier::One,
         genres: &[Genre::Puzzle],
         create: twenty_forty_eight_create,
+    },
+    GameFactory {
+        id: GameId("minesweeper"),
+        title: "Minesweeper",
+        blurb: "Reveal every safe cell. First click is always safe. 1/2/3 picks Easy/Medium/Hard.",
+        tier: Tier::One,
+        genres: &[Genre::Puzzle],
+        create: minesweeper_create,
     },
 ];
 

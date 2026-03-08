@@ -20,6 +20,7 @@
 //! See `docs/ADDING_A_GAME.md` for the template and registration walkthrough
 //! (added in Phase 6).
 
+pub mod minesweeper;
 pub mod registry;
 pub mod snake;
 pub mod twenty_forty_eight;
