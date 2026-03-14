@@ -8,7 +8,7 @@
 use arcade_core::{GameId, Genre, Rng, Tier};
 use arcade_ui::{runtime::Screen, GameFactory};
 
-use crate::{minesweeper, snake, twenty_forty_eight};
+use crate::{minesweeper, snake, tetris, twenty_forty_eight};
 
 fn snake_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(snake::Snake::new(rng))
@@ -22,6 +22,10 @@ fn minesweeper_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(minesweeper::Minesweeper::new(rng))
 }
 
+fn tetris_create(rng: &mut Rng) -> Box<dyn Screen> {
+    Box::new(tetris::Tetris::new(rng))
+}
+
 /// Every game in the arcade. Order is the order shown in the hub menu —
 /// keep it stable so high-score files don't reshuffle.
 pub static GAMES: &[GameFactory] = &[
@@ -32,6 +36,14 @@ pub static GAMES: &[GameFactory] = &[
         tier: Tier::One,
         genres: &[Genre::Arcade],
         create: snake_create,
+    },
+    GameFactory {
+        id: GameId("tetris"),
+        title: "Tetris",
+        blurb: "Stack falling tetrominoes. Clear 4 rows at once for a Tetris (800 × level).",
+        tier: Tier::One,
+        genres: &[Genre::Puzzle, Genre::Arcade],
+        create: tetris_create,
     },
     GameFactory {
         id: GameId("2048"),

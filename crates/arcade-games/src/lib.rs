@@ -23,6 +23,7 @@
 pub mod minesweeper;
 pub mod registry;
 pub mod snake;
+pub mod tetris;
 pub mod twenty_forty_eight;
 
 pub use registry::GAMES;
