@@ -8,7 +8,7 @@
 use arcade_core::{GameId, Genre, Rng, Tier};
 use arcade_ui::{runtime::Screen, GameFactory};
 
-use crate::{minesweeper, snake, tetris, twenty_forty_eight};
+use crate::{hangman, minesweeper, snake, tetris, twenty_forty_eight};
 
 fn snake_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(snake::Snake::new(rng))
@@ -24,6 +24,10 @@ fn minesweeper_create(rng: &mut Rng) -> Box<dyn Screen> {
 
 fn tetris_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(tetris::Tetris::new(rng))
+}
+
+fn hangman_create(rng: &mut Rng) -> Box<dyn Screen> {
+    Box::new(hangman::Hangman::new(rng))
 }
 
 /// Every game in the arcade. Order is the order shown in the hub menu —
@@ -60,6 +64,14 @@ pub static GAMES: &[GameFactory] = &[
         tier: Tier::One,
         genres: &[Genre::Puzzle],
         create: minesweeper_create,
+    },
+    GameFactory {
+        id: GameId("hangman"),
+        title: "Hangman",
+        blurb: "Guess the secret word before the gallows fills. 6 wrong letters and you lose.",
+        tier: Tier::One,
+        genres: &[Genre::Word],
+        create: hangman_create,
     },
 ];
 

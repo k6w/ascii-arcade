@@ -31,10 +31,6 @@ brew install k6w/tap/ascii-arcade
 # Windows (winget)
 winget install k6w.ascii-arcade
 
-# Windows (Scoop)
-scoop bucket add k6w https://github.com/k6w/scoop-bucket
-scoop install ascii-arcade
-
 # Any platform (Cargo)
 cargo install ascii-arcade
 ```
