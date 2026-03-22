@@ -21,6 +21,7 @@
 //! (added in Phase 6).
 
 pub mod hangman;
+pub mod life;
 pub mod minesweeper;
 pub mod registry;
 pub mod snake;

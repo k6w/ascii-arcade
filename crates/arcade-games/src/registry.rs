@@ -8,7 +8,7 @@
 use arcade_core::{GameId, Genre, Rng, Tier};
 use arcade_ui::{runtime::Screen, GameFactory};
 
-use crate::{hangman, minesweeper, snake, tetris, twenty_forty_eight};
+use crate::{hangman, life, minesweeper, snake, tetris, twenty_forty_eight};
 
 fn snake_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(snake::Snake::new(rng))
@@ -28,6 +28,10 @@ fn tetris_create(rng: &mut Rng) -> Box<dyn Screen> {
 
 fn hangman_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(hangman::Hangman::new(rng))
+}
+
+fn life_create(rng: &mut Rng) -> Box<dyn Screen> {
+    Box::new(life::Life::new(rng))
 }
 
 /// Every game in the arcade. Order is the order shown in the hub menu —
@@ -72,6 +76,14 @@ pub static GAMES: &[GameFactory] = &[
         tier: Tier::One,
         genres: &[Genre::Word],
         create: hangman_create,
+    },
+    GameFactory {
+        id: GameId("life"),
+        title: "Conway's Life",
+        blurb: "Cellular-automaton sandbox on a 64×24 torus. Edit, run, watch patterns evolve.",
+        tier: Tier::One,
+        genres: &[Genre::Simulation, Genre::Puzzle],
+        create: life_create,
     },
 ];
 
