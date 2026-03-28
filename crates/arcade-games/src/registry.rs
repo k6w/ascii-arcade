@@ -8,7 +8,7 @@
 use arcade_core::{GameId, Genre, Rng, Tier};
 use arcade_ui::{runtime::Screen, GameFactory};
 
-use crate::{hangman, life, minesweeper, snake, tetris, twenty_forty_eight};
+use crate::{connect_four, hangman, life, minesweeper, snake, tetris, twenty_forty_eight};
 
 fn snake_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(snake::Snake::new(rng))
@@ -32,6 +32,10 @@ fn hangman_create(rng: &mut Rng) -> Box<dyn Screen> {
 
 fn life_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(life::Life::new(rng))
+}
+
+fn connect_four_create(rng: &mut Rng) -> Box<dyn Screen> {
+    Box::new(connect_four::ConnectFour::new(rng))
 }
 
 /// Every game in the arcade. Order is the order shown in the hub menu —
@@ -84,6 +88,14 @@ pub static GAMES: &[GameFactory] = &[
         tier: Tier::One,
         genres: &[Genre::Simulation, Genre::Puzzle],
         create: life_create,
+    },
+    GameFactory {
+        id: GameId("connect-four"),
+        title: "Connect Four",
+        blurb: "Drop discs into the 7×6 grid and connect four. CPU opponent with simple blocking AI.",
+        tier: Tier::One,
+        genres: &[Genre::Board],
+        create: connect_four_create,
     },
 ];
 

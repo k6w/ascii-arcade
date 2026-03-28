@@ -20,6 +20,7 @@
 //! See `docs/ADDING_A_GAME.md` for the template and registration walkthrough
 //! (added in Phase 6).
 
+pub mod connect_four;
 pub mod hangman;
 pub mod life;
 pub mod minesweeper;
