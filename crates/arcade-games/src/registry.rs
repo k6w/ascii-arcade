@@ -8,7 +8,7 @@
 use arcade_core::{GameId, Genre, Rng, Tier};
 use arcade_ui::{runtime::Screen, GameFactory};
 
-use crate::{connect_four, hangman, life, minesweeper, snake, tetris, twenty_forty_eight};
+use crate::{blackjack, connect_four, hangman, life, minesweeper, snake, tetris, twenty_forty_eight};
 
 fn snake_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(snake::Snake::new(rng))
@@ -36,6 +36,10 @@ fn life_create(rng: &mut Rng) -> Box<dyn Screen> {
 
 fn connect_four_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(connect_four::ConnectFour::new(rng))
+}
+
+fn blackjack_create(rng: &mut Rng) -> Box<dyn Screen> {
+    Box::new(blackjack::BlackJack::new(rng))
 }
 
 /// Every game in the arcade. Order is the order shown in the hub menu —
@@ -96,6 +100,14 @@ pub static GAMES: &[GameFactory] = &[
         tier: Tier::One,
         genres: &[Genre::Board],
         create: connect_four_create,
+    },
+    GameFactory {
+        id: GameId("blackjack"),
+        title: "Black Jack",
+        blurb: "Single-deck 21. Dealer hits soft 17. Hit / Stand to make 21. Start with 1000 chips.",
+        tier: Tier::One,
+        genres: &[Genre::Card],
+        create: blackjack_create,
     },
 ];
 
