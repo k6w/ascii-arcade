@@ -24,6 +24,7 @@ pub mod blackjack;
 pub mod connect_four;
 pub mod hangman;
 pub mod life;
+pub mod mastermind;
 pub mod minesweeper;
 pub mod registry;
 pub mod snake;
