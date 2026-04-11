@@ -10,7 +10,7 @@ use arcade_ui::{runtime::Screen, GameFactory};
 
 use crate::{
     blackjack, connect_four, hangman, life, mastermind, minesweeper, snake, tetris,
-    twenty_forty_eight,
+    twenty_forty_eight, wordle,
 };
 
 fn snake_create(rng: &mut Rng) -> Box<dyn Screen> {
@@ -47,6 +47,10 @@ fn blackjack_create(rng: &mut Rng) -> Box<dyn Screen> {
 
 fn mastermind_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(mastermind::Mastermind::new(rng))
+}
+
+fn wordle_create(rng: &mut Rng) -> Box<dyn Screen> {
+    Box::new(wordle::Wordle::new(rng))
 }
 
 /// Every game in the arcade. Order is the order shown in the hub menu —
@@ -123,6 +127,14 @@ pub static GAMES: &[GameFactory] = &[
         tier: Tier::One,
         genres: &[Genre::Puzzle],
         create: mastermind_create,
+    },
+    GameFactory {
+        id: GameId("wordle"),
+        title: "Wordle",
+        blurb: "Guess the 5-letter word in 6 tries. Green = right spot, Yellow = wrong spot, Gray = absent.",
+        tier: Tier::One,
+        genres: &[Genre::Word],
+        create: wordle_create,
     },
 ];
 
