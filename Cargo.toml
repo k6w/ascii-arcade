@@ -17,7 +17,7 @@ authors = ["drwn"]
 repository = "https://github.com/k6w/ascii-arcade"
 homepage = "https://github.com/k6w/ascii-arcade"
 readme = "README.md"
-rust-version = "1.75"
+rust-version = "1.82"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

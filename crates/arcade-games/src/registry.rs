@@ -9,7 +9,7 @@ use arcade_core::{GameId, Genre, Rng, Tier};
 use arcade_ui::{runtime::Screen, GameFactory};
 
 use crate::{
-    blackjack, connect_four, hangman, life, mastermind, minesweeper, snake, tetris,
+    blackjack, connect_four, hangman, life, mastermind, minesweeper, reversi, snake, tetris,
     twenty_forty_eight, wordle,
 };
 
@@ -51,6 +51,10 @@ fn mastermind_create(rng: &mut Rng) -> Box<dyn Screen> {
 
 fn wordle_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(wordle::Wordle::new(rng))
+}
+
+fn reversi_create(rng: &mut Rng) -> Box<dyn Screen> {
+    Box::new(reversi::Reversi::new(rng))
 }
 
 /// Every game in the arcade. Order is the order shown in the hub menu —
@@ -135,6 +139,14 @@ pub static GAMES: &[GameFactory] = &[
         tier: Tier::One,
         genres: &[Genre::Word],
         create: wordle_create,
+    },
+    GameFactory {
+        id: GameId("reversi"),
+        title: "Reversi",
+        blurb: "Othello on 8×8. Flip discs by sandwiching them. CPU uses corner-weighted evaluation.",
+        tier: Tier::One,
+        genres: &[Genre::Board],
+        create: reversi_create,
     },
 ];
 

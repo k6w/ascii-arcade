@@ -27,6 +27,7 @@ pub mod life;
 pub mod mastermind;
 pub mod minesweeper;
 pub mod registry;
+pub mod reversi;
 pub mod snake;
 pub mod tetris;
 pub mod twenty_forty_eight;
