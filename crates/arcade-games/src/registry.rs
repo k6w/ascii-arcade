@@ -9,8 +9,8 @@ use arcade_core::{GameId, Genre, Rng, Tier};
 use arcade_ui::{runtime::Screen, GameFactory};
 
 use crate::{
-    blackjack, connect_four, hangman, life, mastermind, minesweeper, reversi, snake, tetris,
-    twenty_forty_eight, wordle,
+    blackjack, connect_four, hangman, life, mastermind, minesweeper, reversi, snake, sudoku,
+    tetris, twenty_forty_eight, wordle,
 };
 
 fn snake_create(rng: &mut Rng) -> Box<dyn Screen> {
@@ -55,6 +55,10 @@ fn wordle_create(rng: &mut Rng) -> Box<dyn Screen> {
 
 fn reversi_create(rng: &mut Rng) -> Box<dyn Screen> {
     Box::new(reversi::Reversi::new(rng))
+}
+
+fn sudoku_create(rng: &mut Rng) -> Box<dyn Screen> {
+    Box::new(sudoku::Sudoku::new(rng))
 }
 
 /// Every game in the arcade. Order is the order shown in the hub menu —
@@ -147,6 +151,14 @@ pub static GAMES: &[GameFactory] = &[
         tier: Tier::One,
         genres: &[Genre::Board],
         create: reversi_create,
+    },
+    GameFactory {
+        id: GameId("sudoku"),
+        title: "Sudoku",
+        blurb: "Fill the 9×9 grid so every row, column, and 3×3 box has 1-9. Conflicts highlight in red.",
+        tier: Tier::One,
+        genres: &[Genre::Puzzle],
+        create: sudoku_create,
     },
 ];
 
