@@ -30,6 +30,7 @@ use crate::capabilities::Capabilities;
 use crate::input::{spawn as spawn_input, InputHandle};
 use crate::keymap::{self, Keymap};
 use crate::paths::Paths;
+use crate::persistence::State;
 use crate::settings::Settings;
 use crate::terminal::{init as terminal_init, TerminalGuard};
 use crate::theme::{Theme, ThemeRegistry};
@@ -98,6 +99,14 @@ pub struct RuntimeCtx<'a> {
     pub theme: &'a Theme,
     pub keymap: &'a Keymap,
     pub capabilities: Capabilities,
+    /// Persistent run-state: scores, achievements, stats. Games call
+    /// `state.record_session(...)` when they finish a round; the runtime
+    /// flushes to disk at safe points (game-over Pop, runtime exit).
+    pub state: &'a mut State,
+    pub paths: &'a Paths,
+    /// Set by a screen when it has mutated state and wants the runtime
+    /// to flush to disk on the next safe boundary. Idempotent.
+    pub state_dirty: &'a mut bool,
 }
 
 impl std::fmt::Debug for RuntimeCtx<'_> {
@@ -107,6 +116,7 @@ impl std::fmt::Debug for RuntimeCtx<'_> {
             .field("frame_time", &self.frame_time)
             .field("theme", &self.theme.name)
             .field("scope_count", &self.keymap.scope_count())
+            .field("state_dirty", &*self.state_dirty)
             .finish()
     }
 }
@@ -137,6 +147,9 @@ pub struct Runtime {
     theme_registry: ThemeRegistry,
     keymap: Keymap,
     capabilities: Capabilities,
+    paths: Paths,
+    state: State,
+    state_dirty: bool,
 }
 
 impl Runtime {
@@ -152,6 +165,7 @@ impl Runtime {
         let paths = Paths::resolve()?;
         let settings = Settings::load(&paths).map_err(|e| std::io::Error::other(e.to_string()))?;
         let keymap = keymap::load(&paths).map_err(|e| std::io::Error::other(e.to_string()))?;
+        let state = State::load(&paths).map_err(|e| std::io::Error::other(e.to_string()))?;
         let theme_registry = ThemeRegistry::bundled();
         let capabilities = Capabilities::detect();
 
@@ -171,6 +185,9 @@ impl Runtime {
             theme_registry,
             keymap,
             capabilities,
+            paths,
+            state,
+            state_dirty: false,
         })
     }
 
@@ -212,12 +229,20 @@ impl Runtime {
                         theme,
                         keymap: &self.keymap,
                         capabilities: self.capabilities,
+                        state: &mut self.state,
+                        paths: &self.paths,
+                        state_dirty: &mut self.state_dirty,
                     };
                     let Some(top) = stack.last_mut() else { break 'outer };
                     top.handle_event(&ev, &mut ctx)
                 };
+                let popped = matches!(outcome, ScreenOutcome::Pop | ScreenOutcome::Replace(_));
                 if apply_outcome(&mut stack, outcome) {
                     stack_changed = true;
+                    if popped && self.state_dirty {
+                        let _ = self.state.save(&self.paths);
+                        self.state_dirty = false;
+                    }
                     if stack.is_empty() {
                         break 'outer;
                     }
@@ -248,11 +273,19 @@ impl Runtime {
                             theme,
                             keymap: &self.keymap,
                             capabilities: self.capabilities,
+                            state: &mut self.state,
+                            paths: &self.paths,
+                            state_dirty: &mut self.state_dirty,
                         };
                         let Some(top) = stack.last_mut() else { break };
                         top.update(t, &mut ctx)
                     };
+                    let popped = matches!(outcome, ScreenOutcome::Pop | ScreenOutcome::Replace(_));
                     if apply_outcome(&mut stack, outcome) {
+                        if popped && self.state_dirty {
+                            let _ = self.state.save(&self.paths);
+                            self.state_dirty = false;
+                        }
                         loop_ = stack.last().and_then(|s| s.tick_hz()).map(FixedStepLoop::new);
                         if stack.is_empty() {
                             quit_after_update = true;
@@ -283,6 +316,9 @@ impl Runtime {
                     theme,
                     keymap: &self.keymap,
                     capabilities: self.capabilities,
+                    state: &mut self.state,
+                    paths: &self.paths,
+                    state_dirty: &mut self.state_dirty,
                 };
                 if let Some(top) = stack.last_mut() {
                     top.render(f, area, &mut ctx);
@@ -297,12 +333,34 @@ impl Runtime {
             }
         }
 
+        // Final flush of any pending state changes.
+        if self.state_dirty {
+            let _ = self.state.save(&self.paths);
+            self.state_dirty = false;
+        }
         // Tear down the input thread before the terminal guard's Drop runs.
         if let Some(h) = self.input_handle.take() {
             h.shutdown();
         }
         Ok(())
     }
+}
+
+/// Convenience for games: record a finished session to the persisted
+/// state and mark it dirty so the runtime flushes on the next safe
+/// boundary. Idempotent on the runtime side; per-game `recorded` flags
+/// keep it once-per-run.
+pub fn record_session(
+    ctx: &mut RuntimeCtx<'_>,
+    game_id: &str,
+    score: i64,
+    result: arcade_core::SessionResult,
+    seed: Option<u64>,
+) {
+    let mut entry = arcade_core::score::HighScore::anonymous(score, result);
+    entry.seed = seed;
+    ctx.state.record_session(game_id, entry);
+    *ctx.state_dirty = true;
 }
 
 /// Apply a screen outcome to the stack. Returns true if the active screen
@@ -342,7 +400,9 @@ impl std::fmt::Debug for Runtime {
             .field("theme_count", &self.theme_registry.all().len())
             .field("scope_count", &self.keymap.scope_count())
             .field("capabilities", &self.capabilities)
-            .finish()
+            .field("paths", &self.paths)
+            .field("state_dirty", &self.state_dirty)
+            .finish_non_exhaustive() // omit large `state` payload
     }
 }
 

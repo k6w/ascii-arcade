@@ -8,14 +8,14 @@
 
 use std::num::NonZeroU32;
 
-use arcade_core::{AppEvent, KeyCode, Rng};
+use arcade_core::{AppEvent, KeyCode, Rng, SessionResult};
 use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
 use arcade_ui::ratatui::style::{Modifier, Style};
 use arcade_ui::ratatui::text::{Line, Span};
 use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
-use arcade_ui::{RuntimeCtx, Screen, ScreenOutcome};
+use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 const STARTING_CHIPS: i64 = 1000;
 const BET: i64 = 50;
@@ -135,6 +135,9 @@ pub struct BlackJack {
     outcome: Outcome,
     chips: i64,
     seed: u64,
+    /// Best chip total seen across the run; recorded on quit/exit so the
+    /// leaderboard tracks "highest chip stack ever reached this session".
+    peak_chips: i64,
 }
 
 impl BlackJack {
@@ -148,6 +151,7 @@ impl BlackJack {
             outcome: Outcome::None,
             chips: STARTING_CHIPS,
             seed,
+            peak_chips: STARTING_CHIPS,
         };
         g.start_round(rng);
         g
@@ -260,10 +264,29 @@ impl BlackJack {
             Outcome::DealerWin
         };
         self.phase = Phase::Settled;
+        if self.chips > self.peak_chips {
+            self.peak_chips = self.chips;
+        }
     }
 
     fn next_round(&mut self, rng: &mut Rng) {
         self.start_round(rng);
+        if self.chips > self.peak_chips {
+            self.peak_chips = self.chips;
+        }
+    }
+
+    fn record_on_exit(&self, ctx: &mut RuntimeCtx<'_>) {
+        if self.peak_chips == STARTING_CHIPS && self.chips == STARTING_CHIPS {
+            // Player opened it and quit — nothing to record.
+            return;
+        }
+        let result = if self.peak_chips > STARTING_CHIPS {
+            SessionResult::Won
+        } else {
+            SessionResult::Lost
+        };
+        record_session(ctx, "blackjack", self.peak_chips, result, Some(self.seed));
     }
 }
 
@@ -280,7 +303,10 @@ impl Screen for BlackJack {
             return ScreenOutcome::Quit;
         }
         match k.code {
-            KeyCode::Esc | KeyCode::Char('q' | 'Q') => ScreenOutcome::Pop,
+            KeyCode::Esc | KeyCode::Char('q' | 'Q') => {
+                self.record_on_exit(ctx);
+                ScreenOutcome::Pop
+            }
             KeyCode::Char('h' | 'H') if self.phase == Phase::PlayerTurn => {
                 self.hit(ctx.rng);
                 ScreenOutcome::Continue

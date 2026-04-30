@@ -11,14 +11,14 @@
 
 use std::num::NonZeroU32;
 
-use arcade_core::{AppEvent, KeyCode, Rng};
+use arcade_core::{AppEvent, KeyCode, Rng, SessionResult};
 use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
 use arcade_ui::ratatui::style::{Modifier, Style};
 use arcade_ui::ratatui::text::{Line, Span};
 use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
-use arcade_ui::{RuntimeCtx, Screen, ScreenOutcome};
+use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 const PEGS: usize = 4;
 const COLORS: u8 = 6;
@@ -46,6 +46,7 @@ pub struct Mastermind {
     cursor: usize,
     phase: Phase,
     seed: u64,
+    recorded: bool,
 }
 
 impl Mastermind {
@@ -62,7 +63,24 @@ impl Mastermind {
             cursor: 0,
             phase: Phase::Guessing,
             seed,
+            recorded: false,
         }
+    }
+
+    fn record_if_due(&mut self, ctx: &mut RuntimeCtx<'_>) {
+        if self.recorded {
+            return;
+        }
+        let (result, score) = match self.phase {
+            Phase::Won => {
+                let bonus = i64::try_from((MAX_GUESSES - self.history.len()) * 50).unwrap_or(0);
+                (SessionResult::Won, 100 + bonus)
+            }
+            Phase::Lost => (SessionResult::Lost, 0),
+            Phase::Guessing => return,
+        };
+        record_session(ctx, "mastermind", score, result, Some(self.seed));
+        self.recorded = true;
     }
 
     fn score_guess(secret: [u8; PEGS], guess: [u8; PEGS]) -> Feedback {
@@ -167,7 +185,10 @@ impl Screen for Mastermind {
             return ScreenOutcome::Quit;
         }
         match k.code {
-            KeyCode::Esc | KeyCode::Char('q' | 'Q') => ScreenOutcome::Pop,
+            KeyCode::Esc | KeyCode::Char('q' | 'Q') => {
+                self.record_if_due(ctx);
+                ScreenOutcome::Pop
+            }
             KeyCode::Left => {
                 self.move_cursor(-1);
                 ScreenOutcome::Continue
@@ -188,6 +209,9 @@ impl Screen for Mastermind {
             KeyCode::Enter => {
                 if self.phase == Phase::Guessing {
                     self.submit();
+                    if self.phase != Phase::Guessing {
+                        self.record_if_due(ctx);
+                    }
                 } else {
                     self.restart(ctx.rng);
                 }

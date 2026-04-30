@@ -14,14 +14,14 @@
 
 use std::num::NonZeroU32;
 
-use arcade_core::{Action, AppEvent, KeyCode, Rng};
+use arcade_core::{Action, AppEvent, KeyCode, Rng, SessionResult};
 use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
 use arcade_ui::ratatui::style::{Modifier, Style};
 use arcade_ui::ratatui::text::{Line, Span};
 use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
-use arcade_ui::{RuntimeCtx, Screen, ScreenOutcome};
+use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Difficulty {
@@ -83,6 +83,7 @@ pub struct Minesweeper {
     cy: usize,
     phase: Phase,
     seed: u64,
+    recorded: bool,
 }
 
 impl Minesweeper {
@@ -102,7 +103,30 @@ impl Minesweeper {
             cy: h / 2,
             phase: Phase::PreFirstReveal,
             seed: rng.seed(),
+            recorded: false,
         }
+    }
+
+    fn record_if_due(&mut self, ctx: &mut RuntimeCtx<'_>) {
+        if self.recorded {
+            return;
+        }
+        let (result, score) = match self.phase {
+            Phase::Won => {
+                // Score = base bonus per difficulty.
+                let bonus = match self.difficulty {
+                    Difficulty::Easy => 100,
+                    Difficulty::Medium => 300,
+                    Difficulty::Hard => 700,
+                };
+                (SessionResult::Won, bonus)
+            }
+            Phase::Lost => (SessionResult::Lost, 0),
+            // Pre-first-reveal or active play: skip — nothing meaningful happened.
+            _ => return,
+        };
+        record_session(ctx, "minesweeper", score, result, Some(self.seed));
+        self.recorded = true;
     }
 
     fn idx(&self, x: usize, y: usize) -> usize {
@@ -168,9 +192,10 @@ impl Minesweeper {
         }
     }
 
-    fn reveal(&mut self, x: usize, y: usize, rng: &mut Rng) {
+    fn reveal(&mut self, x: usize, y: usize, rng: &mut Rng) -> bool {
+        // Returns true if the reveal transitioned phase to Won or Lost.
         if self.phase == Phase::Won || self.phase == Phase::Lost {
-            return;
+            return false;
         }
         if self.phase == Phase::PreFirstReveal {
             self.place_mines(rng, x, y);
@@ -178,12 +203,12 @@ impl Minesweeper {
         }
         let cell = self.cell(x, y);
         if cell.revealed || cell.flagged {
-            return;
+            return false;
         }
         if cell.mine {
             self.cell_mut(x, y).revealed = true;
             self.phase = Phase::Lost;
-            return;
+            return true;
         }
         // BFS flood-fill on 0-adjacent cells.
         let mut stack: Vec<(usize, usize)> = vec![(x, y)];
@@ -203,7 +228,9 @@ impl Minesweeper {
                 }
             }
         }
+        let was_playing = self.phase == Phase::Playing;
         self.check_won();
+        was_playing && self.phase == Phase::Won
     }
 
     fn toggle_flag(&mut self, x: usize, y: usize) {
@@ -283,11 +310,15 @@ impl Screen for Minesweeper {
                     self.restart(ctx.rng, self.difficulty);
                     return ScreenOutcome::Continue;
                 }
-                'q' | 'Q' => return ScreenOutcome::Pop,
+                'q' | 'Q' => {
+                    self.record_if_due(ctx);
+                    return ScreenOutcome::Pop;
+                }
                 _ => {}
             }
         }
         if matches!(k.code, KeyCode::Esc) {
+            self.record_if_due(ctx);
             return ScreenOutcome::Pop;
         }
         if let Some(action) = ctx.keymap.resolve("minesweeper", *k) {
@@ -296,9 +327,19 @@ impl Screen for Minesweeper {
                 Action::MoveDown => self.move_cursor(0, 1),
                 Action::MoveLeft => self.move_cursor(-1, 0),
                 Action::MoveRight => self.move_cursor(1, 0),
-                Action::Confirm => self.reveal(self.cx, self.cy, ctx.rng),
-                Action::QuitGame | Action::Cancel => return ScreenOutcome::Pop,
-                Action::QuitArcade => return ScreenOutcome::Quit,
+                Action::Confirm => {
+                    if self.reveal(self.cx, self.cy, ctx.rng) {
+                        self.record_if_due(ctx);
+                    }
+                }
+                Action::QuitGame | Action::Cancel => {
+                    self.record_if_due(ctx);
+                    return ScreenOutcome::Pop;
+                }
+                Action::QuitArcade => {
+                    self.record_if_due(ctx);
+                    return ScreenOutcome::Quit;
+                }
                 _ => {}
             }
         }

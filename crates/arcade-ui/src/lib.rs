@@ -40,7 +40,7 @@ pub use hub::{GameFactory, HubMenu};
 pub use input::{spawn as spawn_input_thread, InputHandle};
 pub use paths::{atomic_write, Paths};
 pub use persistence::{GameStats, State, STATE_VERSION};
-pub use runtime::{Runtime, RuntimeConfig, RuntimeCtx, Screen, ScreenOutcome};
+pub use runtime::{record_session, Runtime, RuntimeConfig, RuntimeCtx, Screen, ScreenOutcome};
 pub use keymap::{default_file as default_keymap_file, Keymap, KeymapFile, ScopeBindings};
 pub use settings::{ColorOverride, GlyphMode, Settings, SETTINGS_VERSION};
 pub use theme::{Palette, Theme, ThemeRegistry, Token};

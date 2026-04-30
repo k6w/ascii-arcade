@@ -8,14 +8,14 @@
 use std::collections::HashSet;
 use std::num::NonZeroU32;
 
-use arcade_core::{AppEvent, KeyCode, Rng};
+use arcade_core::{AppEvent, KeyCode, Rng, SessionResult};
 use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
 use arcade_ui::ratatui::style::{Modifier, Style};
 use arcade_ui::ratatui::text::{Line, Span};
 use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
-use arcade_ui::{RuntimeCtx, Screen, ScreenOutcome};
+use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 const MAX_WRONG: usize = 6;
 
@@ -44,6 +44,7 @@ pub struct Hangman {
     wrong: usize,
     phase: Phase,
     seed: u64,
+    recorded: bool,
 }
 
 impl Hangman {
@@ -56,7 +57,24 @@ impl Hangman {
             wrong: 0,
             phase: Phase::Playing,
             seed,
+            recorded: false,
         }
+    }
+
+    fn record_if_due(&mut self, ctx: &mut RuntimeCtx<'_>) {
+        if self.recorded {
+            return;
+        }
+        let (result, score) = match self.phase {
+            Phase::Won => {
+                let bonus = i64::try_from((MAX_WRONG - self.wrong) * 20).unwrap_or(0);
+                (SessionResult::Won, 100 + bonus)
+            }
+            Phase::Lost => (SessionResult::Lost, 0),
+            Phase::Playing => return,
+        };
+        record_session(ctx, "hangman", score, result, Some(self.seed));
+        self.recorded = true;
     }
 
     fn guess(&mut self, c: char) {
@@ -79,6 +97,8 @@ impl Hangman {
         if self.is_complete() {
             self.phase = Phase::Won;
         }
+        // Note: caller invokes record_if_due after this from the screen
+        // event handler when phase transitions out of Playing.
     }
 
     fn is_complete(&self) -> bool {
@@ -135,17 +155,24 @@ impl Screen for Hangman {
             return ScreenOutcome::Quit;
         }
         match k.code {
-            KeyCode::Esc => ScreenOutcome::Pop,
+            KeyCode::Esc => {
+                self.record_if_due(ctx);
+                ScreenOutcome::Pop
+            }
             KeyCode::Enter | KeyCode::Char(' ') if self.phase != Phase::Playing => {
                 self.restart(ctx.rng);
                 ScreenOutcome::Continue
             }
             KeyCode::Char(c) => {
                 if matches!(c, 'q' | 'Q') && self.phase != Phase::Playing {
+                    self.record_if_due(ctx);
                     return ScreenOutcome::Pop;
                 }
                 if c.is_ascii_alphabetic() {
                     self.guess(c);
+                    if self.phase != Phase::Playing {
+                        self.record_if_due(ctx);
+                    }
                 }
                 ScreenOutcome::Continue
             }

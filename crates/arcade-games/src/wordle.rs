@@ -12,14 +12,14 @@
 
 use std::num::NonZeroU32;
 
-use arcade_core::{AppEvent, KeyCode, Rng};
+use arcade_core::{AppEvent, KeyCode, Rng, SessionResult};
 use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
 use arcade_ui::ratatui::style::{Modifier, Style};
 use arcade_ui::ratatui::text::{Line, Span};
 use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
-use arcade_ui::{RuntimeCtx, Screen, ScreenOutcome};
+use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 const LEN: usize = 5;
 const TRIES: usize = 6;
@@ -57,6 +57,7 @@ pub struct Wordle {
     pending: String,
     phase: Phase,
     seed: u64,
+    recorded: bool,
 }
 
 impl Wordle {
@@ -76,7 +77,24 @@ impl Wordle {
             pending: String::with_capacity(LEN),
             phase: Phase::Typing,
             seed,
+            recorded: false,
         }
+    }
+
+    fn record_if_due(&mut self, ctx: &mut RuntimeCtx<'_>) {
+        if self.recorded {
+            return;
+        }
+        let (result, score) = match self.phase {
+            Phase::Won => {
+                let bonus = i64::try_from((TRIES - self.history.len()) * 25).unwrap_or(0);
+                (SessionResult::Won, 100 + bonus)
+            }
+            Phase::Lost => (SessionResult::Lost, 0),
+            Phase::Typing => return,
+        };
+        record_session(ctx, "wordle", score, result, Some(self.seed));
+        self.recorded = true;
     }
 
     fn score(secret: [char; LEN], guess: [char; LEN]) -> [Mark; LEN] {
@@ -181,11 +199,20 @@ impl Screen for Wordle {
             return ScreenOutcome::Quit;
         }
         match k.code {
-            KeyCode::Esc => ScreenOutcome::Pop,
+            KeyCode::Esc => {
+                self.record_if_due(ctx);
+                ScreenOutcome::Pop
+            }
             KeyCode::Char(c) => {
                 match c {
-                    'q' | 'Q' if self.phase != Phase::Typing => return ScreenOutcome::Pop,
-                    'q' | 'Q' if self.pending.is_empty() => return ScreenOutcome::Pop,
+                    'q' | 'Q' if self.phase != Phase::Typing => {
+                        self.record_if_due(ctx);
+                        return ScreenOutcome::Pop;
+                    }
+                    'q' | 'Q' if self.pending.is_empty() => {
+                        self.record_if_due(ctx);
+                        return ScreenOutcome::Pop;
+                    }
                     _ => {}
                 }
                 if self.phase == Phase::Typing && c.is_ascii_alphabetic() && self.pending.len() < LEN {
@@ -202,6 +229,9 @@ impl Screen for Wordle {
             KeyCode::Enter => {
                 if self.phase == Phase::Typing {
                     self.submit();
+                    if self.phase != Phase::Typing {
+                        self.record_if_due(ctx);
+                    }
                 } else {
                     self.restart(ctx.rng);
                 }

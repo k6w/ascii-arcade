@@ -11,7 +11,8 @@
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 
-use arcade_core::{Action, AppEvent, KeyCode};
+use arcade_core::score::HighScore;
+use arcade_core::{Action, AppEvent, KeyCode, SessionResult};
 use arcade_ui::glyph::common as g;
 use arcade_ui::glyph::Glyph;
 use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
@@ -73,6 +74,8 @@ pub struct Snake {
     score: i64,
     seed: u64,
     phase: Phase,
+    /// True once a final score has been written to State for this run.
+    recorded: bool,
 }
 
 impl Snake {
@@ -94,6 +97,7 @@ impl Snake {
             score: 0,
             seed,
             phase: Phase::Playing,
+            recorded: false,
         };
         s.place_food(rng);
         s
@@ -178,6 +182,7 @@ impl Screen for Snake {
         };
         // Quit-arcade always works (Ctrl+C) — pops past every screen.
         if matches!(k.code, KeyCode::Char('c')) && k.modifiers.ctrl {
+            self.record_if_due(ctx);
             return ScreenOutcome::Quit;
         }
         // Translate via keymap (scope = "snake", falling back to default).
@@ -187,7 +192,10 @@ impl Screen for Snake {
         // Direct fallbacks for the small set of unbound keys.
         if let KeyCode::Char(c) = k.code {
             match c.to_ascii_lowercase() {
-                'q' => return ScreenOutcome::Pop,
+                'q' => {
+                    self.record_if_due(ctx);
+                    return ScreenOutcome::Pop;
+                }
                 'p' => self.toggle_pause(),
                 'r' if self.phase == Phase::Dead => self.restart(ctx.rng),
                 _ => {}
@@ -201,7 +209,11 @@ impl Screen for Snake {
         _tick: arcade_core::Tick,
         ctx: &mut RuntimeCtx<'_>,
     ) -> ScreenOutcome {
+        let was_alive = self.phase == Phase::Playing;
         self.advance(ctx.rng);
+        if was_alive && self.phase == Phase::Dead {
+            self.record_if_due(ctx);
+        }
         ScreenOutcome::Continue
     }
 
@@ -319,6 +331,30 @@ impl Snake {
             Phase::Dead => Phase::Dead,
         };
     }
+
+    /// Record the run's score in persistent state, exactly once. Called
+    /// from the quit/pop paths and on game-over auto-record.
+    fn record_if_due(&mut self, ctx: &mut RuntimeCtx<'_>) {
+        if self.recorded {
+            return;
+        }
+        if self.score == 0 && self.phase != Phase::Dead {
+            // Don't pollute leaderboards with zero-score "I just opened it" noise.
+            return;
+        }
+        let result = if self.phase == Phase::Dead {
+            SessionResult::Lost
+        } else {
+            // Player quit mid-run; record the score they achieved as a Loss
+            // so it counts toward stats but doesn't masquerade as a win.
+            SessionResult::Lost
+        };
+        let mut entry = HighScore::anonymous(self.score, result);
+        entry.seed = Some(self.seed);
+        ctx.state.record_session("snake", entry);
+        *ctx.state_dirty = true;
+        self.recorded = true;
+    }
 }
 
 fn apply_action(snake: &mut Snake, action: Action, ctx: &mut RuntimeCtx<'_>) -> ScreenOutcome {
@@ -329,8 +365,14 @@ fn apply_action(snake: &mut Snake, action: Action, ctx: &mut RuntimeCtx<'_>) -> 
         Action::MoveRight => snake.try_set_dir(Dir::Right),
         Action::Pause => snake.toggle_pause(),
         Action::Restart if snake.phase == Phase::Dead => snake.restart(ctx.rng),
-        Action::QuitGame => return ScreenOutcome::Pop,
-        Action::QuitArcade => return ScreenOutcome::Quit,
+        Action::QuitGame => {
+            snake.record_if_due(ctx);
+            return ScreenOutcome::Pop;
+        }
+        Action::QuitArcade => {
+            snake.record_if_due(ctx);
+            return ScreenOutcome::Quit;
+        }
         _ => {}
     }
     ScreenOutcome::Continue

@@ -9,14 +9,14 @@
 
 use std::num::NonZeroU32;
 
-use arcade_core::{Action, AppEvent, KeyCode, Rng, Tick};
+use arcade_core::{Action, AppEvent, KeyCode, Rng, SessionResult, Tick};
 use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
 use arcade_ui::ratatui::style::{Modifier, Style};
 use arcade_ui::ratatui::text::{Line, Span};
 use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
-use arcade_ui::{RuntimeCtx, Screen, ScreenOutcome};
+use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 const COLS: usize = 7;
 const ROWS: usize = 6;
@@ -43,6 +43,7 @@ pub struct ConnectFour {
     phase: Phase,
     cpu_delay: f32,
     seed: u64,
+    recorded: bool,
 }
 
 impl ConnectFour {
@@ -54,7 +55,22 @@ impl ConnectFour {
             phase: Phase::PlayerTurn,
             cpu_delay: 0.0,
             seed,
+            recorded: false,
         }
+    }
+
+    fn record_if_due(&mut self, ctx: &mut RuntimeCtx<'_>) {
+        if self.recorded {
+            return;
+        }
+        let (result, score) = match self.phase {
+            Phase::Won(Disc::Red) => (SessionResult::Won, 100),
+            Phase::Won(Disc::Yellow) => (SessionResult::Lost, 0),
+            Phase::Draw => (SessionResult::Lost, 25),
+            _ => return,
+        };
+        record_session(ctx, "connect-four", score, result, Some(self.seed));
+        self.recorded = true;
     }
 
     fn drop_in(grid: &mut [[Disc; COLS]; ROWS], col: usize, disc: Disc) -> Option<usize> {
@@ -141,33 +157,42 @@ impl ConnectFour {
         *rng.choose(&bucket).unwrap_or(&(COLS / 2))
     }
 
-    fn after_drop(&mut self, last_disc: Disc) {
+    /// Returns true if the move ended the game (Won or Draw).
+    fn after_drop(&mut self, last_disc: Disc) -> bool {
         if Self::check_win(&self.grid, last_disc) {
             self.phase = Phase::Won(last_disc);
-        } else if Self::is_full(&self.grid) {
+            return true;
+        }
+        if Self::is_full(&self.grid) {
             self.phase = Phase::Draw;
-        } else {
+            return true;
+        }
+        {
             self.phase = match last_disc {
                 Disc::Red => Phase::CpuThinking,
                 Disc::Yellow | Disc::Empty => Phase::PlayerTurn,
             };
             self.cpu_delay = 0.0;
         }
+        false
     }
 
-    fn player_drop(&mut self) {
+    /// Returns true if the player's move ended the game.
+    fn player_drop(&mut self) -> bool {
         if self.phase != Phase::PlayerTurn {
-            return;
+            return false;
         }
         if Self::drop_in(&mut self.grid, self.cursor, Disc::Red).is_some() {
-            self.after_drop(Disc::Red);
+            return self.after_drop(Disc::Red);
         }
+        false
     }
 
-    fn cpu_move(&mut self, rng: &mut Rng) {
+    /// Returns true if the CPU's move ended the game.
+    fn cpu_move(&mut self, rng: &mut Rng) -> bool {
         let col = Self::cpu_choose(&self.grid, rng);
         Self::drop_in(&mut self.grid, col, Disc::Yellow);
-        self.after_drop(Disc::Yellow);
+        self.after_drop(Disc::Yellow)
     }
 
     fn restart(&mut self, rng: &mut Rng) {
@@ -194,24 +219,38 @@ impl Screen for ConnectFour {
             return ScreenOutcome::Quit;
         }
         if matches!(k.code, KeyCode::Esc) {
+            self.record_if_due(ctx);
             return ScreenOutcome::Pop;
         }
         if let Some(action) = ctx.keymap.resolve("connect-four", *k) {
             match action {
                 Action::MoveLeft => self.move_cursor(-1),
                 Action::MoveRight => self.move_cursor(1),
-                Action::Confirm | Action::Drop | Action::HardDrop => self.player_drop(),
+                Action::Confirm | Action::Drop | Action::HardDrop => {
+                    if self.player_drop() {
+                        self.record_if_due(ctx);
+                    }
+                }
                 Action::Restart if matches!(self.phase, Phase::Won(_) | Phase::Draw) => {
                     self.restart(ctx.rng);
                 }
-                Action::QuitGame | Action::Cancel => return ScreenOutcome::Pop,
-                Action::QuitArcade => return ScreenOutcome::Quit,
+                Action::QuitGame | Action::Cancel => {
+                    self.record_if_due(ctx);
+                    return ScreenOutcome::Pop;
+                }
+                Action::QuitArcade => {
+                    self.record_if_due(ctx);
+                    return ScreenOutcome::Quit;
+                }
                 _ => {}
             }
             return ScreenOutcome::Continue;
         }
         match k.code {
-            KeyCode::Char('q' | 'Q') => ScreenOutcome::Pop,
+            KeyCode::Char('q' | 'Q') => {
+                self.record_if_due(ctx);
+                ScreenOutcome::Pop
+            }
             KeyCode::Char('r' | 'R')
                 if matches!(self.phase, Phase::Won(_) | Phase::Draw) =>
             {
@@ -225,8 +264,8 @@ impl Screen for ConnectFour {
     fn update(&mut self, tick: Tick, ctx: &mut RuntimeCtx<'_>) -> ScreenOutcome {
         if self.phase == Phase::CpuThinking {
             self.cpu_delay += tick.dt.as_secs_f32();
-            if self.cpu_delay >= 0.4 {
-                self.cpu_move(ctx.rng);
+            if self.cpu_delay >= 0.4 && self.cpu_move(ctx.rng) {
+                self.record_if_due(ctx);
             }
         }
         ScreenOutcome::Continue

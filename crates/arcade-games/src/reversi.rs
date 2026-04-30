@@ -8,14 +8,14 @@
 
 use std::num::NonZeroU32;
 
-use arcade_core::{Action, AppEvent, KeyCode, Rng, Tick};
+use arcade_core::{Action, AppEvent, KeyCode, Rng, SessionResult, Tick};
 use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
 use arcade_ui::ratatui::style::{Modifier, Style};
 use arcade_ui::ratatui::text::{Line, Span};
 use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
-use arcade_ui::{RuntimeCtx, Screen, ScreenOutcome};
+use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 const N: usize = 8;
 
@@ -57,6 +57,7 @@ pub struct Reversi {
     phase: Phase,
     cpu_delay: f32,
     seed: u64,
+    recorded: bool,
 }
 
 impl Reversi {
@@ -78,7 +79,23 @@ impl Reversi {
             phase: Phase::PlayerTurn,
             cpu_delay: 0.0,
             seed,
+            recorded: false,
         }
+    }
+
+    fn record_if_due(&mut self, ctx: &mut RuntimeCtx<'_>) {
+        if self.recorded || self.phase != Phase::Done {
+            return;
+        }
+        let black = i64::from(Self::count(&self.grid, Disc::Black));
+        let white = i64::from(Self::count(&self.grid, Disc::White));
+        let result = if black > white {
+            SessionResult::Won
+        } else {
+            SessionResult::Lost
+        };
+        record_session(ctx, "reversi", black, result, Some(self.seed));
+        self.recorded = true;
     }
 
     /// Returns the list of opponent discs that would be flipped if `disc`
@@ -186,6 +203,12 @@ impl Reversi {
         best.map(|(m, _)| m)
     }
 
+    /// Returns true if the next-turn check landed in Phase::Done.
+    fn step_after_move_returning_done(&mut self) -> bool {
+        self.step_after_move();
+        self.phase == Phase::Done
+    }
+
     fn step_after_move(&mut self) {
         // After any move, check turn-passing logic. If next player has
         // no legal moves, swap again. If neither player has legal moves,
@@ -213,26 +236,29 @@ impl Reversi {
         }
     }
 
-    fn player_play(&mut self) {
+    /// Returns true if the player's move ended the game.
+    fn player_play(&mut self) -> bool {
         if self.phase != Phase::PlayerTurn {
-            return;
+            return false;
         }
         if Self::place(&mut self.grid, self.cx, self.cy, Disc::Black) {
             self.phase = Phase::CpuTurn;
             self.cpu_delay = 0.0;
-            self.step_after_move();
+            return self.step_after_move_returning_done();
         }
+        false
     }
 
-    fn cpu_play(&mut self) {
+    /// Returns true if the CPU's move ended the game.
+    fn cpu_play(&mut self) -> bool {
         if self.phase != Phase::CpuTurn {
-            return;
+            return false;
         }
         if let Some((x, y)) = Self::cpu_choose(&self.grid) {
             Self::place(&mut self.grid, x, y, Disc::White);
         }
         self.phase = Phase::PlayerTurn;
-        self.step_after_move();
+        self.step_after_move_returning_done()
     }
 
     fn move_cursor(&mut self, dx: isize, dy: isize) {
@@ -260,6 +286,7 @@ impl Screen for Reversi {
             return ScreenOutcome::Quit;
         }
         if matches!(k.code, KeyCode::Esc) {
+            self.record_if_due(ctx);
             return ScreenOutcome::Pop;
         }
         if let Some(action) = ctx.keymap.resolve("reversi", *k) {
@@ -268,16 +295,29 @@ impl Screen for Reversi {
                 Action::MoveDown => self.move_cursor(0, 1),
                 Action::MoveLeft => self.move_cursor(-1, 0),
                 Action::MoveRight => self.move_cursor(1, 0),
-                Action::Confirm => self.player_play(),
+                Action::Confirm => {
+                    if self.player_play() {
+                        self.record_if_due(ctx);
+                    }
+                }
                 Action::Restart if self.phase == Phase::Done => self.restart(ctx.rng),
-                Action::QuitGame | Action::Cancel => return ScreenOutcome::Pop,
-                Action::QuitArcade => return ScreenOutcome::Quit,
+                Action::QuitGame | Action::Cancel => {
+                    self.record_if_due(ctx);
+                    return ScreenOutcome::Pop;
+                }
+                Action::QuitArcade => {
+                    self.record_if_due(ctx);
+                    return ScreenOutcome::Quit;
+                }
                 _ => {}
             }
             return ScreenOutcome::Continue;
         }
         match k.code {
-            KeyCode::Char('q' | 'Q') => ScreenOutcome::Pop,
+            KeyCode::Char('q' | 'Q') => {
+                self.record_if_due(ctx);
+                ScreenOutcome::Pop
+            }
             KeyCode::Char('r' | 'R') if self.phase == Phase::Done => {
                 self.restart(ctx.rng);
                 ScreenOutcome::Continue
@@ -286,11 +326,11 @@ impl Screen for Reversi {
         }
     }
 
-    fn update(&mut self, tick: Tick, _ctx: &mut RuntimeCtx<'_>) -> ScreenOutcome {
+    fn update(&mut self, tick: Tick, ctx: &mut RuntimeCtx<'_>) -> ScreenOutcome {
         if self.phase == Phase::CpuTurn {
             self.cpu_delay += tick.dt.as_secs_f32();
-            if self.cpu_delay >= 0.5 {
-                self.cpu_play();
+            if self.cpu_delay >= 0.5 && self.cpu_play() {
+                self.record_if_due(ctx);
             }
         }
         ScreenOutcome::Continue

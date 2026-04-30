@@ -9,7 +9,8 @@
 
 use std::num::NonZeroU32;
 
-use arcade_core::{Action, AppEvent, KeyCode, Rng};
+use arcade_core::score::HighScore;
+use arcade_core::{Action, AppEvent, KeyCode, Rng, SessionResult};
 use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
 use arcade_ui::ratatui::style::{Modifier, Style};
 use arcade_ui::ratatui::text::{Line, Span};
@@ -43,6 +44,7 @@ pub struct TwentyFortyEight {
     score: u64,
     phase: Phase,
     seed: u64,
+    recorded: bool,
 }
 
 impl TwentyFortyEight {
@@ -55,6 +57,7 @@ impl TwentyFortyEight {
             score: 0,
             phase: Phase::Playing,
             seed,
+            recorded: false,
         };
         g.spawn_tile(rng);
         g.spawn_tile(rng);
@@ -190,22 +193,42 @@ impl TwentyFortyEight {
         true
     }
 
-    fn try_move(&mut self, dir: MoveDir, rng: &mut Rng) {
+    fn try_move(&mut self, dir: MoveDir, rng: &mut Rng) -> bool {
         if self.phase == Phase::Lost {
-            return;
+            return false;
         }
         if self.slide(dir) {
             self.spawn_tile(rng);
+            let prev = self.phase;
             if self.check_won() && self.phase == Phase::Playing {
                 self.phase = Phase::Won;
             } else if self.check_lost() {
                 self.phase = Phase::Lost;
             }
+            return prev != self.phase
+                && matches!(self.phase, Phase::Won | Phase::Lost);
         }
+        false
     }
 
     fn restart(&mut self, rng: &mut Rng) {
         *self = Self::new(rng);
+    }
+
+    fn record_if_due(&mut self, ctx: &mut RuntimeCtx<'_>) {
+        if self.recorded || self.score == 0 {
+            return;
+        }
+        let result = match self.phase {
+            Phase::Won => SessionResult::Won,
+            _ => SessionResult::Lost,
+        };
+        let score = i64::try_from(self.score).unwrap_or(i64::MAX);
+        let mut entry = HighScore::anonymous(score, result);
+        entry.seed = Some(self.seed);
+        ctx.state.record_session("2048", entry);
+        *ctx.state_dirty = true;
+        self.recorded = true;
     }
 }
 
@@ -223,19 +246,44 @@ impl Screen for TwentyFortyEight {
         }
         if let Some(action) = ctx.keymap.resolve("2048", *k) {
             match action {
-                Action::MoveUp => self.try_move(MoveDir::Up, ctx.rng),
-                Action::MoveDown => self.try_move(MoveDir::Down, ctx.rng),
-                Action::MoveLeft => self.try_move(MoveDir::Left, ctx.rng),
-                Action::MoveRight => self.try_move(MoveDir::Right, ctx.rng),
+                Action::MoveUp => {
+                    if self.try_move(MoveDir::Up, ctx.rng) {
+                        self.record_if_due(ctx);
+                    }
+                }
+                Action::MoveDown => {
+                    if self.try_move(MoveDir::Down, ctx.rng) {
+                        self.record_if_due(ctx);
+                    }
+                }
+                Action::MoveLeft => {
+                    if self.try_move(MoveDir::Left, ctx.rng) {
+                        self.record_if_due(ctx);
+                    }
+                }
+                Action::MoveRight => {
+                    if self.try_move(MoveDir::Right, ctx.rng) {
+                        self.record_if_due(ctx);
+                    }
+                }
                 Action::Restart if self.phase != Phase::Playing => self.restart(ctx.rng),
-                Action::QuitGame | Action::Cancel => return ScreenOutcome::Pop,
-                Action::QuitArcade => return ScreenOutcome::Quit,
+                Action::QuitGame | Action::Cancel => {
+                    self.record_if_due(ctx);
+                    return ScreenOutcome::Pop;
+                }
+                Action::QuitArcade => {
+                    self.record_if_due(ctx);
+                    return ScreenOutcome::Quit;
+                }
                 _ => {}
             }
             return ScreenOutcome::Continue;
         }
         match k.code {
-            KeyCode::Char('q' | 'Q') | KeyCode::Esc => ScreenOutcome::Pop,
+            KeyCode::Char('q' | 'Q') | KeyCode::Esc => {
+                self.record_if_due(ctx);
+                ScreenOutcome::Pop
+            }
             KeyCode::Char('r' | 'R') if self.phase != Phase::Playing => {
                 self.restart(ctx.rng);
                 ScreenOutcome::Continue

@@ -11,14 +11,14 @@
 
 use std::num::NonZeroU32;
 
-use arcade_core::{Action, AppEvent, KeyCode, Rng, Tick};
+use arcade_core::{Action, AppEvent, KeyCode, Rng, SessionResult, Tick};
 use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
 use arcade_ui::ratatui::style::{Modifier, Style};
 use arcade_ui::ratatui::text::{Line, Span};
 use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
-use arcade_ui::{RuntimeCtx, Screen, ScreenOutcome};
+use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 const W: usize = 10;
 const H: usize = 20;
@@ -131,6 +131,7 @@ pub struct Tetris {
     level: u32,
     drop_acc: f32,
     seed: u64,
+    recorded: bool,
 }
 
 impl Tetris {
@@ -147,6 +148,7 @@ impl Tetris {
             level: 1,
             drop_acc: 0.0,
             seed,
+            recorded: false,
         };
         let first = t.next_kind(rng);
         t.next = t.next_kind(rng);
@@ -200,7 +202,8 @@ impl Tetris {
         // No SRS wall kicks in v1 — invalid rotation just stays put.
     }
 
-    fn lock_and_advance(&mut self, rng: &mut Rng) {
+    /// Lock the current piece. Returns true if the lock triggered game over.
+    fn lock_and_advance(&mut self, rng: &mut Rng) -> bool {
         for (cx, cy) in self.current.cells() {
             if cy >= 0 && (cy as usize) < H && (cx as usize) < W {
                 self.grid[cy as usize][cx as usize] = Some(self.current.kind);
@@ -219,7 +222,9 @@ impl Tetris {
         self.current = spawn_piece(kind);
         if self.collides(&self.current) {
             self.phase = Phase::Dead;
+            return true;
         }
+        false
     }
 
     fn clear_full_lines(&mut self) -> u32 {
@@ -253,6 +258,15 @@ impl Tetris {
         if !self.try_move(0, 1) {
             self.lock_and_advance(rng);
         }
+    }
+
+    fn record_if_due(&mut self, ctx: &mut RuntimeCtx<'_>) {
+        if self.recorded || self.score == 0 {
+            return;
+        }
+        let score = i64::try_from(self.score).unwrap_or(i64::MAX);
+        record_session(ctx, "tetris", score, SessionResult::Lost, Some(self.seed));
+        self.recorded = true;
     }
 
     fn drop_seconds_per_row(&self) -> f32 {
@@ -297,9 +311,11 @@ impl Screen for Tetris {
                     *self = Self::new(ctx.rng);
                 }
                 if matches!(action, Action::QuitGame | Action::Cancel) {
+                    self.record_if_due(ctx);
                     return ScreenOutcome::Pop;
                 }
                 if matches!(action, Action::QuitArcade) {
+                    self.record_if_due(ctx);
                     return ScreenOutcome::Quit;
                 }
                 return ScreenOutcome::Continue;
@@ -323,14 +339,23 @@ impl Screen for Tetris {
                     };
                 }
                 Action::Restart => *self = Self::new(ctx.rng),
-                Action::QuitGame | Action::Cancel => return ScreenOutcome::Pop,
-                Action::QuitArcade => return ScreenOutcome::Quit,
+                Action::QuitGame | Action::Cancel => {
+                    self.record_if_due(ctx);
+                    return ScreenOutcome::Pop;
+                }
+                Action::QuitArcade => {
+                    self.record_if_due(ctx);
+                    return ScreenOutcome::Quit;
+                }
                 _ => {}
             }
             return ScreenOutcome::Continue;
         }
         match k.code {
-            KeyCode::Char('q' | 'Q') | KeyCode::Esc => ScreenOutcome::Pop,
+            KeyCode::Char('q' | 'Q') | KeyCode::Esc => {
+                self.record_if_due(ctx);
+                ScreenOutcome::Pop
+            }
             KeyCode::Char(' ') => {
                 self.hard_drop(ctx.rng);
                 ScreenOutcome::Continue
@@ -350,6 +375,7 @@ impl Screen for Tetris {
             self.drop_acc -= interval;
             self.gravity_step(ctx.rng);
             if self.phase != Phase::Playing {
+                self.record_if_due(ctx);
                 break;
             }
         }
