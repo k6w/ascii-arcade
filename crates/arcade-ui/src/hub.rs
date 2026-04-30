@@ -47,25 +47,28 @@ impl std::fmt::Debug for GameFactory {
 pub struct HubMenu {
     games: &'static [GameFactory],
     selected: usize,
+    /// Set on first render; consults state.last_played to preselect.
+    /// We can't do this in `new` because `State` isn't available there.
+    bootstrapped: bool,
 }
 
 impl HubMenu {
     /// Build a hub menu over the given static games table. `selected`
-    /// defaults to the first entry; Phase 9 will load `last_played`
-    /// from state.json and pre-select that.
+    /// defaults to the first entry; the first render auto-syncs to
+    /// `state.last_played` so the player resumes on the most-recent game.
     #[must_use]
     pub fn new(games: &'static [GameFactory]) -> Self {
-        Self { games, selected: 0 }
+        Self { games, selected: 0, bootstrapped: false }
     }
 
     /// Build a hub menu and pre-select the entry whose id matches `last`,
-    /// falling back to the first entry if no match.
+    /// falling back to the first entry if no match. Mostly used from tests.
     #[must_use]
     pub fn with_last_played(games: &'static [GameFactory], last: Option<&str>) -> Self {
         let selected = last
             .and_then(|name| games.iter().position(|g| g.id.as_str() == name))
             .unwrap_or(0);
-        Self { games, selected }
+        Self { games, selected, bootstrapped: true }
     }
 
     fn move_selection(&mut self, delta: isize) {
@@ -123,6 +126,17 @@ impl Screen for HubMenu {
         let theme = ctx.theme;
         let tier = ctx.settings.color_override.resolve(ctx.capabilities.color);
 
+        // First render: pre-select the player's most-recent game so they
+        // resume where they left off across sessions.
+        if !self.bootstrapped {
+            if let Some(last) = &ctx.state.last_played {
+                if let Some(idx) = self.games.iter().position(|g| g.id.as_str() == last) {
+                    self.selected = idx;
+                }
+            }
+            self.bootstrapped = true;
+        }
+
         // Outer chrome.
         let outer = Block::default()
             .borders(Borders::ALL)
@@ -176,19 +190,40 @@ impl Screen for HubMenu {
                 last_tier = Some(g.tier);
             }
             let is_selected = i == self.selected;
+            let is_last_played = ctx
+                .state
+                .last_played
+                .as_deref()
+                .is_some_and(|l| l == g.id.as_str());
             let marker = if is_selected { " ▶ " } else { "   " };
             let style = if is_selected {
                 Style::default()
                     .fg(theme.color(Token::Background, tier))
                     .bg(theme.color(Token::Accent, tier))
                     .add_modifier(Modifier::BOLD)
+            } else if is_last_played {
+                Style::default()
+                    .fg(theme.color(Token::Accent, tier))
+                    .add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(theme.color(Token::Text, tier))
             };
-            list_lines.push(Line::from(vec![
+            // Best score badge after the title, dimmed.
+            let best = ctx
+                .state
+                .best_score(g.id.as_str())
+                .map(|hs| format!("  best {}", hs.score));
+            let mut spans = vec![
                 Span::raw(marker),
                 Span::styled(g.title.to_string(), style),
-            ]));
+            ];
+            if let Some(b) = best {
+                spans.push(Span::styled(
+                    b,
+                    Style::default().fg(theme.color(Token::TextMuted, tier)),
+                ));
+            }
+            list_lines.push(Line::from(spans));
         }
 
         let list = Paragraph::new(list_lines)
@@ -212,7 +247,17 @@ impl Screen for HubMenu {
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            vec![
+            // Stats block from State.
+            let id = g.id.as_str();
+            let stats = ctx.state.stats.get(id);
+            let leaderboard = ctx.state.scores.get(id);
+            let plays = stats.map_or(0, |s| s.plays);
+            let wins = stats.map_or(0, |s| s.wins);
+            let best = leaderboard
+                .and_then(arcade_core::Leaderboard::best)
+                .map(|hs| hs.score);
+
+            let mut lines = vec![
                 Line::raw(""),
                 Line::from(Span::styled(
                     format!("  {}", g.title),
@@ -230,6 +275,21 @@ impl Screen for HubMenu {
                     Style::default().fg(theme.color(Token::Text, tier)),
                 )),
                 Line::raw(""),
+            ];
+            if plays > 0 {
+                let best_str = best.map_or_else(|| "—".to_string(), |s| s.to_string());
+                lines.push(Line::from(Span::styled(
+                    format!("  best {best_str}   plays {plays}   wins {wins}"),
+                    Style::default().fg(theme.color(Token::Info, tier)),
+                )));
+            } else {
+                lines.push(Line::from(Span::styled(
+                    "  Never played yet — go on, you can be the first.",
+                    Style::default().fg(theme.color(Token::TextMuted, tier)),
+                )));
+            }
+            lines.extend([
+                Line::raw(""),
                 Line::raw(""),
                 Line::from(Span::styled(
                     "  Press Enter / Space to play",
@@ -243,7 +303,8 @@ impl Screen for HubMenu {
                     "  Q or Esc to quit the arcade",
                     Style::default().fg(theme.color(Token::TextMuted, tier)),
                 )),
-            ]
+            ]);
+            lines
         } else {
             vec![Line::from(Span::styled(
                 "  No games registered",
