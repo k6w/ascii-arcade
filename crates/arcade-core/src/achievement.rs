@@ -70,7 +70,11 @@ pub enum Trigger {
     /// games in a single calendar day (UTC).
     DailyStreak { count: u32 },
     /// Unlock when a custom counter exposed by the game reaches `at`.
-    Counter { game: GameId, key: &'static str, at: u64 },
+    Counter {
+        game: GameId,
+        key: &'static str,
+        at: u64,
+    },
 }
 
 impl Trigger {
@@ -105,7 +109,10 @@ impl Unlock {
     /// Build an unlock record from a static [`AchievementId`].
     #[must_use]
     pub fn for_definition(id: AchievementId) -> Self {
-        Self { id: id.as_str().to_string(), at: Timestamp::now() }
+        Self {
+            id: id.as_str().to_string(),
+            at: Timestamp::now(),
+        }
     }
 }
 

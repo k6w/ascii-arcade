@@ -53,7 +53,10 @@ impl State {
     /// Build an empty state at the current schema version.
     #[must_use]
     pub fn empty() -> Self {
-        Self { schema: STATE_VERSION, ..Self::default() }
+        Self {
+            schema: STATE_VERSION,
+            ..Self::default()
+        }
     }
 
     /// Load state.json, falling back to an empty state if absent. JSON
@@ -83,11 +86,7 @@ impl State {
     /// Record a finished session: pushes onto the leaderboard, increments
     /// stats, sets last_played. Returns the new 1-based rank for the
     /// just-recorded score (or None if it didn't make the top 100).
-    pub fn record_session(
-        &mut self,
-        game_id: &str,
-        score: HighScore,
-    ) -> Option<usize> {
+    pub fn record_session(&mut self, game_id: &str, score: HighScore) -> Option<usize> {
         self.last_played = Some(game_id.to_string());
         let stats = self.stats.entry(game_id.to_string()).or_default();
         stats.plays = stats.plays.saturating_add(1);
@@ -112,7 +111,9 @@ impl State {
     /// Best score for a given game id, if any.
     #[must_use]
     pub fn best_score(&self, game_id: &str) -> Option<&HighScore> {
-        self.scores.get(game_id).and_then(arcade_core::Leaderboard::best)
+        self.scores
+            .get(game_id)
+            .and_then(arcade_core::Leaderboard::best)
     }
 }
 
@@ -171,10 +172,7 @@ mod tests {
         let (paths, dir) = fresh_paths();
         let mut original = State::empty();
         original.last_played = Some("snake".into());
-        let _ = original.record_session(
-            "snake",
-            HighScore::anonymous(120, SessionResult::Lost),
-        );
+        let _ = original.record_session("snake", HighScore::anonymous(120, SessionResult::Lost));
         original.save(&paths).unwrap();
 
         let loaded = State::load(&paths).unwrap();
@@ -187,18 +185,12 @@ mod tests {
     #[test]
     fn record_session_increments_plays_and_returns_rank() {
         let mut s = State::empty();
-        let r = s.record_session(
-            "snake",
-            HighScore::anonymous(100, SessionResult::Won),
-        );
+        let r = s.record_session("snake", HighScore::anonymous(100, SessionResult::Won));
         assert_eq!(r, Some(1));
         assert_eq!(s.stats["snake"].plays, 1);
         assert_eq!(s.stats["snake"].wins, 1);
 
-        let r = s.record_session(
-            "snake",
-            HighScore::anonymous(50, SessionResult::Lost),
-        );
+        let r = s.record_session("snake", HighScore::anonymous(50, SessionResult::Lost));
         assert_eq!(r, Some(2)); // 50 < 100 so it sits at rank 2
         assert_eq!(s.stats["snake"].plays, 2);
         assert_eq!(s.stats["snake"].wins, 1);

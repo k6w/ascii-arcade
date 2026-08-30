@@ -93,7 +93,10 @@ impl FixedStepLoop {
         }
         self.accumulator -= self.step;
         self.seq = self.seq.saturating_add(1);
-        Some(Tick { dt: self.step, seq: self.seq })
+        Some(Tick {
+            dt: self.step,
+            seq: self.seq,
+        })
     }
 
     /// Iterator over all pending ticks for this frame.

@@ -13,9 +13,7 @@ use crossterm::{
         EnableFocusChange, EnableMouseCapture,
     },
     execute,
-    terminal::{
-        disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
-    },
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
@@ -57,7 +55,10 @@ pub fn init() -> io::Result<TerminalGuard> {
     let backend = CrosstermBackend::new(stdout());
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
-    Ok(TerminalGuard { terminal: Some(terminal), released: false })
+    Ok(TerminalGuard {
+        terminal: Some(terminal),
+        released: false,
+    })
 }
 
 /// Reverse [`init`] best-effort — used both by the [`TerminalGuard`] drop

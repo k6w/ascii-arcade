@@ -40,7 +40,7 @@ impl Capabilities {
     /// Probe the environment and produce a [`Capabilities`] snapshot.
     #[must_use]
     pub fn detect() -> Self {
-        let no_color = env::var("NO_COLOR").map(|s| !s.is_empty()).unwrap_or(false);
+        let no_color = env::var("NO_COLOR").is_ok_and(|s| !s.is_empty());
         let term = env::var("TERM").unwrap_or_default();
         let colorterm = env::var("COLORTERM").unwrap_or_default();
         let lang = env::var("LANG").unwrap_or_default();
@@ -48,7 +48,9 @@ impl Capabilities {
 
         let color = if no_color || term == "dumb" {
             ColorTier::Mono
-        } else if colorterm.eq_ignore_ascii_case("truecolor") || colorterm.eq_ignore_ascii_case("24bit") {
+        } else if colorterm.eq_ignore_ascii_case("truecolor")
+            || colorterm.eq_ignore_ascii_case("24bit")
+        {
             ColorTier::Truecolor
         } else if term.contains("256color") {
             ColorTier::Indexed256

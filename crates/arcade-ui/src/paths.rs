@@ -111,9 +111,10 @@ pub fn atomic_write(target: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn tmp_path(target: &Path) -> PathBuf {
-    let mut name = target
-        .file_name()
-        .map_or_else(|| std::ffi::OsString::from("file"), std::ffi::OsString::from);
+    let mut name = target.file_name().map_or_else(
+        || std::ffi::OsString::from("file"),
+        std::ffi::OsString::from,
+    );
     name.push(".tmp");
     target.with_file_name(name)
 }

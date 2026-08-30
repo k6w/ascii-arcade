@@ -23,7 +23,10 @@ impl Rng {
     /// Build an RNG from a 64-bit seed.
     #[must_use]
     pub fn from_seed(seed: u64) -> Self {
-        Self { inner: Xoshiro256PlusPlus::seed_from_u64(seed), seed }
+        Self {
+            inner: Xoshiro256PlusPlus::seed_from_u64(seed),
+            seed,
+        }
     }
 
     /// Build an RNG seeded from system entropy. The chosen seed is recorded

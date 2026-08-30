@@ -186,7 +186,8 @@ mod tests {
             let id = g.id.as_str();
             assert!(!id.is_empty(), "empty id");
             assert!(
-                id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+                id.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
                 "id {id} must be lowercase + digits + dashes only"
             );
         }

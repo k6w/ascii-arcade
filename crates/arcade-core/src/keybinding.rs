@@ -214,10 +214,7 @@ mod tests {
     #[test]
     fn parses_named_keys_case_insensitively() {
         for s in ["Up", "up", "UP"] {
-            assert_eq!(
-                s.parse::<KeyBinding>().unwrap().event().code,
-                KeyCode::Up,
-            );
+            assert_eq!(s.parse::<KeyBinding>().unwrap().event().code, KeyCode::Up,);
         }
         assert_eq!(
             "PgDn".parse::<KeyBinding>().unwrap().event().code,
@@ -284,7 +281,12 @@ mod tests {
     fn display_canonicalizes_modifier_order() {
         let b = KeyBinding(ev(
             KeyCode::Char('p'),
-            KeyModifiers { ctrl: true, alt: true, shift: true, meta: true },
+            KeyModifiers {
+                ctrl: true,
+                alt: true,
+                shift: true,
+                meta: true,
+            },
         ));
         assert_eq!(b.to_string(), "Ctrl+Alt+Shift+Cmd+p");
     }

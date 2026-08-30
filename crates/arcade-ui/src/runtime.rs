@@ -132,7 +132,10 @@ pub struct RuntimeConfig {
 
 impl Default for RuntimeConfig {
     fn default() -> Self {
-        Self { render_fps: 60, seed: None }
+        Self {
+            render_fps: 60,
+            seed: None,
+        }
     }
 }
 
@@ -198,7 +201,10 @@ impl Runtime {
         let frame_budget =
             Duration::from_micros(1_000_000 / u64::from(self.config.render_fps.max(1)));
         let mut stack: Vec<Box<dyn Screen>> = vec![root];
-        let mut loop_ = stack.last().and_then(|s| s.tick_hz()).map(FixedStepLoop::new);
+        let mut loop_ = stack
+            .last()
+            .and_then(|s| s.tick_hz())
+            .map(FixedStepLoop::new);
         let mut frame_time = FrameTime::first(Instant::now());
         let mut prev_frame = Instant::now();
 
@@ -233,7 +239,9 @@ impl Runtime {
                         paths: &self.paths,
                         state_dirty: &mut self.state_dirty,
                     };
-                    let Some(top) = stack.last_mut() else { break 'outer };
+                    let Some(top) = stack.last_mut() else {
+                        break 'outer;
+                    };
                     top.handle_event(&ev, &mut ctx)
                 };
                 let popped = matches!(outcome, ScreenOutcome::Pop | ScreenOutcome::Replace(_));
@@ -249,7 +257,10 @@ impl Runtime {
                 }
             }
             if stack_changed {
-                loop_ = stack.last().and_then(|s| s.tick_hz()).map(FixedStepLoop::new);
+                loop_ = stack
+                    .last()
+                    .and_then(|s| s.tick_hz())
+                    .map(FixedStepLoop::new);
             }
 
             // 2. Pump fixed-step updates for tick-driven screens.
@@ -286,7 +297,10 @@ impl Runtime {
                             let _ = self.state.save(&self.paths);
                             self.state_dirty = false;
                         }
-                        loop_ = stack.last().and_then(|s| s.tick_hz()).map(FixedStepLoop::new);
+                        loop_ = stack
+                            .last()
+                            .and_then(|s| s.tick_hz())
+                            .map(FixedStepLoop::new);
                         if stack.is_empty() {
                             quit_after_update = true;
                         }
@@ -405,4 +419,3 @@ impl std::fmt::Debug for Runtime {
             .finish_non_exhaustive() // omit large `state` payload
     }
 }
-

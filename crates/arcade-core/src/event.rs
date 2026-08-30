@@ -19,10 +19,24 @@ pub struct KeyModifiers {
 }
 
 impl KeyModifiers {
-    pub const NONE: Self = Self { shift: false, ctrl: false, alt: false, meta: false };
-    pub const SHIFT: Self = Self { shift: true, ..Self::NONE };
-    pub const CTRL: Self = Self { ctrl: true, ..Self::NONE };
-    pub const ALT: Self = Self { alt: true, ..Self::NONE };
+    pub const NONE: Self = Self {
+        shift: false,
+        ctrl: false,
+        alt: false,
+        meta: false,
+    };
+    pub const SHIFT: Self = Self {
+        shift: true,
+        ..Self::NONE
+    };
+    pub const CTRL: Self = Self {
+        ctrl: true,
+        ..Self::NONE
+    };
+    pub const ALT: Self = Self {
+        alt: true,
+        ..Self::NONE
+    };
 
     /// True when no modifier is held.
     #[must_use]
@@ -68,7 +82,10 @@ impl KeyEvent {
     /// Build a key event with no modifiers held.
     #[must_use]
     pub const fn plain(code: KeyCode) -> Self {
-        Self { code, modifiers: KeyModifiers::NONE }
+        Self {
+            code,
+            modifiers: KeyModifiers::NONE,
+        }
     }
 
     /// Convenience for `KeyCode::Char(c)` with no modifiers.

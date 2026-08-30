@@ -22,9 +22,9 @@ use arcade_core::{
 };
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use crossterm::event::{
-    self, Event as CtEvent, KeyCode as CtKeyCode, KeyEvent as CtKeyEvent,
-    KeyEventKind, KeyModifiers as CtKeyModifiers, MouseButton as CtMouseButton,
-    MouseEvent as CtMouseEvent, MouseEventKind as CtMouseKind,
+    self, Event as CtEvent, KeyCode as CtKeyCode, KeyEvent as CtKeyEvent, KeyEventKind,
+    KeyModifiers as CtKeyModifiers, MouseButton as CtMouseButton, MouseEvent as CtMouseEvent,
+    MouseEventKind as CtMouseKind,
 };
 
 /// Handle returned by [`spawn`]. Drop or call [`InputHandle::shutdown`]
@@ -76,7 +76,13 @@ pub fn spawn() -> (InputHandle, Receiver<AppEvent>) {
         .spawn(move || run(&tx, &stop_thread))
         .expect("failed to spawn input thread");
 
-    (InputHandle { stop, join: Some(join) }, rx)
+    (
+        InputHandle {
+            stop,
+            join: Some(join),
+        },
+        rx,
+    )
 }
 
 /// Inner loop. Exits when the stop flag is set or the receiver is dropped.
@@ -174,7 +180,12 @@ fn translate_mouse(m: CtMouseEvent) -> CoreMouseEvent {
         CtMouseKind::ScrollUp | CtMouseKind::ScrollLeft => CoreMouseKind::ScrollUp,
         CtMouseKind::ScrollDown | CtMouseKind::ScrollRight => CoreMouseKind::ScrollDown,
     };
-    CoreMouseEvent { col: m.column, row: m.row, kind, modifiers }
+    CoreMouseEvent {
+        col: m.column,
+        row: m.row,
+        kind,
+        modifiers,
+    }
 }
 
 fn translate_button(b: CtMouseButton) -> CoreMouseButton {

@@ -46,7 +46,11 @@ impl FrameTime {
     /// Build the very first frame at the given `now`.
     #[must_use]
     pub fn first(now: Instant) -> Self {
-        Self { now, dt: Duration::ZERO, frame: 1 }
+        Self {
+            now,
+            dt: Duration::ZERO,
+            frame: 1,
+        }
     }
 
     /// Advance to the next frame given the current `now`. Returns the new
