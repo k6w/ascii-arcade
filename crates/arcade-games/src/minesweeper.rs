@@ -15,12 +15,11 @@
 use std::num::NonZeroU32;
 
 use arcade_core::{Action, AppEvent, KeyCode, Rng, SessionResult};
-use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
+use arcade_ui::ratatui::layout::Rect;
 use arcade_ui::ratatui::style::{Modifier, Style};
-use arcade_ui::ratatui::text::{Line, Span};
-use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
+use arcade_ui::widgets::{self, hint, stat, stat_in, Board, Chrome, Face, Overlay, Ui};
 use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +58,12 @@ struct Cell {
 
 impl Cell {
     const fn empty() -> Self {
-        Self { mine: false, revealed: false, flagged: false, adjacent: 0 }
+        Self {
+            mine: false,
+            revealed: false,
+            flagged: false,
+            adjacent: 0,
+        }
     }
 }
 
@@ -145,8 +149,16 @@ impl Minesweeper {
     fn neighbors(&self, x: usize, y: usize) -> impl Iterator<Item = (usize, usize)> {
         let w = self.width;
         let h = self.height;
-        let xs = [x.checked_sub(1), Some(x), x.checked_add(1).filter(|nx| *nx < w)];
-        let ys = [y.checked_sub(1), Some(y), y.checked_add(1).filter(|ny| *ny < h)];
+        let xs = [
+            x.checked_sub(1),
+            Some(x),
+            x.checked_add(1).filter(|nx| *nx < w),
+        ];
+        let ys = [
+            y.checked_sub(1),
+            Some(y),
+            y.checked_add(1).filter(|ny| *ny < h),
+        ];
         let mut out = Vec::with_capacity(8);
         for &nx in &xs {
             for &ny in &ys {
@@ -245,11 +257,7 @@ impl Minesweeper {
     }
 
     fn check_won(&mut self) {
-        let unrevealed_safe = self
-            .cells
-            .iter()
-            .filter(|c| !c.revealed && !c.mine)
-            .count();
+        let unrevealed_safe = self.cells.iter().filter(|c| !c.revealed && !c.mine).count();
         if unrevealed_safe == 0 {
             self.phase = Phase::Won;
         }
@@ -347,111 +355,159 @@ impl Screen for Minesweeper {
     }
 
     fn render(&mut self, frame: &mut Frame<'_>, area: Rect, ctx: &mut RuntimeCtx<'_>) {
-        let theme = ctx.theme;
-        let tier = ctx.settings.color_override.resolve(ctx.capabilities.color);
-
-        let mines_remaining = self.mines as isize - self.flag_count() as isize;
-        let outer = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(theme.color(Token::Border, tier)))
-            .title(Line::from(vec![
-                Span::styled(
-                    " Minesweeper ",
-                    Style::default()
-                        .fg(theme.color(Token::Background, tier))
-                        .bg(theme.color(Token::Accent, tier))
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(format!(
-                    "  {} ({}×{}, {} mines)  flags-left {}  seed {}",
-                    self.difficulty.label(),
-                    self.width,
-                    self.height,
-                    self.mines,
-                    mines_remaining,
-                    self.seed,
-                )),
-            ]));
-        let inner = outer.inner(area);
-        frame.render_widget(outer, area);
-
-        let chunks = Layout::default()
-            .direction(LayoutDir::Vertical)
-            .constraints([Constraint::Min(self.height as u16 + 2), Constraint::Length(2)])
-            .split(inner);
-        let board_area = chunks[0];
-        let hud_area = chunks[1];
-
-        let mut lines: Vec<Line<'_>> = Vec::with_capacity(self.height);
-        for y in 0..self.height {
-            let mut spans: Vec<Span<'_>> = Vec::with_capacity(self.width * 2);
-            for x in 0..self.width {
-                let c = self.cell(x, y);
-                let is_cursor = x == self.cx && y == self.cy;
-                let (label, fg_token, bg_token) = if !c.revealed && c.flagged {
-                    ("[F]", Token::Hazard, Token::Surface)
-                } else if !c.revealed {
-                    (" · ", Token::TextMuted, Token::Surface)
-                } else if c.mine {
-                    (" * ", Token::Background, Token::Hazard)
-                } else if c.adjacent == 0 {
-                    ("   ", Token::Background, Token::Background)
-                } else {
-                    let label = match c.adjacent {
-                        1 => " 1 ",
-                        2 => " 2 ",
-                        3 => " 3 ",
-                        4 => " 4 ",
-                        5 => " 5 ",
-                        6 => " 6 ",
-                        7 => " 7 ",
-                        _ => " 8 ",
-                    };
-                    let token = match c.adjacent {
-                        1 => Token::Slot4, // blue-ish
-                        2 => Token::Slot2, // green
-                        3 => Token::Slot1, // red
-                        4 => Token::Slot5,
-                        5 => Token::Slot7,
-                        6 => Token::Slot6,
-                        7 => Token::Slot3,
-                        _ => Token::Text,
-                    };
-                    (label, token, Token::Background)
-                };
-                let mut style = Style::default()
-                    .fg(theme.color(fg_token, tier))
-                    .bg(theme.color(bg_token, tier))
-                    .add_modifier(Modifier::BOLD);
-                if is_cursor {
-                    style = style.add_modifier(Modifier::REVERSED);
-                }
-                spans.push(Span::styled(label.to_string(), style));
-            }
-            lines.push(Line::from(spans));
+        let ui = Ui::new(ctx);
+        let board = Board::new(self.width as u16, self.height as u16, CELL_W);
+        if widgets::too_small(frame, area, &ui, board.width() + 2, board.height() + 4) {
+            return;
         }
-        let board = Paragraph::new(lines).alignment(Alignment::Center);
-        frame.render_widget(board, board_area);
 
-        let hud_text = match self.phase {
-            Phase::PreFirstReveal | Phase::Playing => {
-                "[ arrows/WASD/hjkl move  ·  Space reveal  ·  F flag  ·  1/2/3 difficulty  ·  R restart  ·  Q quit ]".to_string()
-            }
-            Phase::Won => format!(
-                "[ YOU WIN!  difficulty {}  ·  R restart  ·  Q quit ]",
-                self.difficulty.label()
-            ),
-            Phase::Lost => "[ BOOM — game over  ·  R restart  ·  Q quit ]".to_string(),
+        let left = self.mines as isize - self.flag_count() as isize;
+        let revealed = self.cells.iter().filter(|c| c.revealed).count();
+        let safe = self.width * self.height - self.mines;
+        let mut chrome = Chrome::new("Minesweeper")
+            .stats(vec![
+                stat_in(
+                    "mines left",
+                    left,
+                    if left < 0 { Token::Hazard } else { Token::Text },
+                ),
+                stat("cleared", format!("{}/{}", revealed.min(safe), safe)),
+                stat("level", self.difficulty.label()),
+            ])
+            .hints(vec![
+                hint(ui.pick("←↓↑→", "wasd"), "move"),
+                hint("space", "reveal"),
+                hint("f", "flag"),
+                hint("1/2/3", "difficulty"),
+                hint("r", "restart"),
+                hint("q", "quit"),
+            ]);
+        chrome = match self.phase {
+            Phase::Won => chrome.status("SWEPT", Token::Success),
+            Phase::Lost => chrome.status("BOOM", Token::Hazard),
+            _ => chrome,
         };
-        let hud_color = match self.phase {
-            Phase::Won => theme.color(Token::Success, tier),
-            Phase::Lost => theme.color(Token::Hazard, tier),
-            _ => theme.color(Token::TextMuted, tier),
+        let content = chrome.render(frame, area, &ui);
+
+        let rect = widgets::center(content, board.width(), board.height());
+        let over = matches!(self.phase, Phase::Won | Phase::Lost);
+        board.render(frame, rect, &ui, "", |x, y| {
+            self.face(&ui, x as usize, y as usize, over)
+        });
+
+        match self.phase {
+            Phase::Won => Overlay::new("Swept", Token::Success)
+                .line(
+                    format!(
+                        "Cleared {} on {}",
+                        self.field_label(),
+                        self.difficulty.label()
+                    ),
+                    ui.bold(Token::Accent),
+                )
+                .line("", ui.fg(Token::Text))
+                .line("R to play again  ·  Q to quit", ui.fg(Token::TextMuted))
+                .render(frame, content, &ui),
+            Phase::Lost => Overlay::new("Boom", Token::Hazard)
+                .line("You hit a mine.", ui.bold(Token::Hazard))
+                .line(
+                    format!("{revealed} of {safe} safe cells revealed"),
+                    ui.fg(Token::TextMuted),
+                )
+                .line("", ui.fg(Token::Text))
+                .line(
+                    "R to play again  ·  1/2/3 to change difficulty",
+                    ui.fg(Token::TextMuted),
+                )
+                .render(frame, content, &ui),
+            _ => {}
+        }
+    }
+}
+
+/// Two columns per cell keeps the minefield square instead of squashed.
+const CELL_W: u16 = 2;
+
+impl Minesweeper {
+    fn field_label(&self) -> String {
+        format!("{}×{}, {} mines", self.width, self.height, self.mines)
+    }
+
+    /// Paint one cell. `reveal_all` is set once the game is over so the
+    /// player can see where the mines actually were.
+    fn face(&self, ui: &Ui<'_>, x: usize, y: usize, reveal_all: bool) -> Face {
+        let c = self.cell(x, y);
+        let cursor = x == self.cx && y == self.cy;
+        let hidden_bg = if cursor {
+            Token::Disabled
+        } else {
+            Token::Surface
         };
-        let hud = Paragraph::new(hud_text)
-            .style(Style::default().fg(hud_color))
-            .alignment(Alignment::Center);
-        frame.render_widget(hud, hud_area);
+
+        let mut face = if !c.revealed && c.flagged {
+            Face::new(
+                ui.pick("⚑", "F"),
+                Style::default()
+                    .fg(ui.color(if reveal_all && !c.mine {
+                        Token::Warning
+                    } else {
+                        Token::Hazard
+                    }))
+                    .bg(ui.color(hidden_bg))
+                    .add_modifier(Modifier::BOLD),
+            )
+        } else if !c.revealed && reveal_all && c.mine {
+            Face::new(
+                ui.pick("✷", "*"),
+                Style::default()
+                    .fg(ui.color(Token::Hazard))
+                    .bg(ui.color(Token::Surface)),
+            )
+        } else if !c.revealed {
+            Face::new(
+                ui.pick("·", "."),
+                Style::default()
+                    .fg(ui.color(Token::Disabled))
+                    .bg(ui.color(hidden_bg)),
+            )
+        } else if c.mine {
+            Face::new(
+                ui.pick("✷", "*"),
+                Style::default()
+                    .fg(ui.color(Token::Background))
+                    .bg(ui.color(Token::Hazard))
+                    .add_modifier(Modifier::BOLD),
+            )
+        } else if c.adjacent == 0 {
+            Face::blank(ui.color(Token::Background))
+        } else {
+            Face::new(
+                c.adjacent.to_string(),
+                Style::default()
+                    .fg(ui.color(adjacency_token(c.adjacent)))
+                    .bg(ui.color(Token::Background))
+                    .add_modifier(Modifier::BOLD),
+            )
+        };
+        if cursor && c.revealed {
+            face.style = face.style.bg(ui.color(Token::Cursor));
+        }
+        face
+    }
+}
+
+/// Classic Minesweeper number colours, mapped onto the theme's slot ramp so
+/// they stay distinguishable in every palette.
+fn adjacency_token(n: u8) -> Token {
+    match n {
+        1 => Token::Slot4,
+        2 => Token::Slot2,
+        3 => Token::Slot1,
+        4 => Token::Slot5,
+        5 => Token::Slot7,
+        6 => Token::Slot6,
+        7 => Token::Slot3,
+        _ => Token::Text,
     }
 }
 

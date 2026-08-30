@@ -13,12 +13,13 @@
 use std::num::NonZeroU32;
 
 use arcade_core::{AppEvent, KeyCode, Rng, SessionResult};
-use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
+use arcade_ui::ratatui::layout::{Alignment, Rect};
 use arcade_ui::ratatui::style::{Modifier, Style};
 use arcade_ui::ratatui::text::{Line, Span};
-use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
+use arcade_ui::ratatui::widgets::Paragraph;
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
+use arcade_ui::widgets::{self, hint, stat, Board, Chrome, Face, Overlay, Ui};
 use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 const LEN: usize = 5;
@@ -27,13 +28,13 @@ const TRIES: usize = 6;
 /// Embedded answer list. Phase 9 will swap for a curated 2300-word
 /// answer list and a separate larger guess validation list.
 const ANSWERS: &[&str] = &[
-    "rusty", "cargo", "snake", "tetra", "match", "trait", "crate", "tower",
-    "bench", "shard", "frame", "panic", "queue", "stack", "logic", "ascii",
+    "rusty", "cargo", "snake", "tetra", "match", "trait", "crate", "tower", "bench", "shard",
+    "frame", "panic", "queue", "stack", "logic", "ascii",
     "arcade", // length 6 — filtered out at module init
-    "horde", "smile", "blaze", "champ", "knife", "lover", "novel", "ocean",
-    "piano", "queen", "river", "stone", "toxic", "umbra", "video", "whale",
-    "xenon", "yacht", "zebra", "amber", "brisk", "clamp", "dwell", "exact",
-    "flock", "grove", "hover", "ivory", "jolly", "knack", "lemon", "moist",
+    "horde", "smile", "blaze", "champ", "knife", "lover", "novel", "ocean", "piano", "queen",
+    "river", "stone", "toxic", "umbra", "video", "whale", "xenon", "yacht", "zebra", "amber",
+    "brisk", "clamp", "dwell", "exact", "flock", "grove", "hover", "ivory", "jolly", "knack",
+    "lemon", "moist",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,7 +216,10 @@ impl Screen for Wordle {
                     }
                     _ => {}
                 }
-                if self.phase == Phase::Typing && c.is_ascii_alphabetic() && self.pending.len() < LEN {
+                if self.phase == Phase::Typing
+                    && c.is_ascii_alphabetic()
+                    && self.pending.len() < LEN
+                {
                     self.pending.push(c.to_ascii_lowercase());
                 }
                 ScreenOutcome::Continue
@@ -242,140 +246,156 @@ impl Screen for Wordle {
     }
 
     fn render(&mut self, frame: &mut Frame<'_>, area: Rect, ctx: &mut RuntimeCtx<'_>) {
-        let theme = ctx.theme;
-        let tier = ctx.settings.color_override.resolve(ctx.capabilities.color);
+        let ui = Ui::new(ctx);
+        let grid = Board::new(LEN as u16, TRIES as u16, TILE_W)
+            .cell_h(2)
+            .gap(1)
+            .borderless();
+        let stack_h = grid.height() + 2 + KB_ROWS as u16;
+        if widgets::too_small(frame, area, &ui, KB_WIDTH + 2, stack_h + 4) {
+            return;
+        }
 
-        let outer = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(theme.color(Token::Border, tier)))
-            .title(Line::from(vec![
-                Span::styled(
-                    " Wordle ",
-                    Style::default()
-                        .fg(theme.color(Token::Background, tier))
-                        .bg(theme.color(Token::Accent, tier))
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(format!(
-                    "  guess {}/{}  seed {}",
-                    self.history.len(),
-                    TRIES,
-                    self.seed
-                )),
-            ]));
-        let inner = outer.inner(area);
-        frame.render_widget(outer, area);
-
-        let chunks = Layout::default()
-            .direction(LayoutDir::Vertical)
-            .constraints([
-                Constraint::Length(TRIES as u16 + 2), // grid
-                Constraint::Length(4),                // keyboard
-                Constraint::Length(2),                // hud
+        let mut chrome = Chrome::new("Wordle")
+            .stats(vec![
+                stat("guess", format!("{}/{}", self.history.len(), TRIES)),
+                stat("seed", self.seed),
             ])
-            .split(inner);
+            .hints(vec![
+                hint("a-z", "type"),
+                hint("bksp", "delete"),
+                hint("enter", "submit"),
+                hint("q", "quit"),
+            ]);
+        chrome = match self.phase {
+            Phase::Typing => chrome,
+            Phase::Won => chrome.status("SOLVED", Token::Success),
+            Phase::Lost => chrome.status("OUT OF GUESSES", Token::Hazard),
+        };
+        let content = chrome.render(frame, area, &ui);
 
-        // Grid: TRIES rows of LEN tiles each.
-        let mut lines: Vec<Line<'_>> = Vec::with_capacity(TRIES + 2);
-        lines.push(Line::raw(""));
-        for row in 0..TRIES {
-            let mut spans: Vec<Span<'_>> = Vec::with_capacity(LEN);
-            if row < self.history.len() {
-                let (guess, marks) = &self.history[row];
-                for i in 0..LEN {
-                    let c = guess[i].to_ascii_uppercase();
-                    let style = Style::default()
-                        .fg(theme.color(Token::Background, tier))
-                        .bg(theme.color(token_for_mark(marks[i]), tier))
-                        .add_modifier(Modifier::BOLD);
-                    spans.push(Span::styled(format!(" {c} "), style));
-                    spans.push(Span::raw(" "));
-                }
-            } else if row == self.history.len() && self.phase == Phase::Typing {
-                let chars: Vec<char> = self.pending.chars().collect();
-                for i in 0..LEN {
-                    let label = if i < chars.len() {
-                        format!(" {} ", chars[i].to_ascii_uppercase())
-                    } else {
-                        "   ".to_string()
+        let stage = widgets::center(content, KB_WIDTH, stack_h);
+        let grid_area = widgets::center_h(
+            Rect {
+                height: grid.height(),
+                ..stage
+            },
+            grid.width(),
+        );
+        let pending: Vec<char> = self.pending.chars().collect();
+        let active_row = self.history.len();
+        grid.render(frame, grid_area, &ui, "", |col, row| {
+            let i = col as usize;
+            if let Some((guess, marks)) = self.history.get(row as usize) {
+                return Face::new(
+                    guess[i].to_ascii_uppercase().to_string(),
+                    Style::default()
+                        .fg(ui.color(Token::Background))
+                        .bg(ui.color(token_for_mark(marks[i])))
+                        .add_modifier(Modifier::BOLD),
+                );
+            }
+            if row as usize == active_row && self.phase == Phase::Typing {
+                // The next empty slot gets a cursor tint, so it is obvious
+                // where the next keystroke lands.
+                let text = pending
+                    .get(i)
+                    .map_or_else(String::new, |c| c.to_ascii_uppercase().to_string());
+                let filled = i < pending.len();
+                let cursor = i == pending.len();
+                return Face::new(
+                    text,
+                    Style::default()
+                        .fg(ui.color(if filled {
+                            Token::Text
+                        } else {
+                            Token::TextMuted
+                        }))
+                        .bg(ui.color(if cursor {
+                            Token::Disabled
+                        } else {
+                            Token::Surface
+                        }))
+                        .add_modifier(Modifier::BOLD),
+                );
+            }
+            Face::blank(ui.color(Token::Surface))
+        });
+
+        let kb_area = Rect {
+            y: stage.y + grid.height() + 2,
+            height: KB_ROWS as u16,
+            ..stage
+        };
+        self.render_keyboard(frame, kb_area, &ui);
+
+        match self.phase {
+            Phase::Won => Overlay::new("Solved", Token::Success)
+                .line(
+                    format!("{} in {} guesses", self.answer_text(), self.history.len()),
+                    ui.bold(Token::Accent),
+                )
+                .line("", ui.fg(Token::Text))
+                .line(
+                    "Enter for a new word  ·  Q to quit",
+                    ui.fg(Token::TextMuted),
+                )
+                .render(frame, content, &ui),
+            Phase::Lost => Overlay::new("Out of Guesses", Token::Hazard)
+                .line("The word was", ui.fg(Token::TextMuted))
+                .line(self.answer_text(), ui.bold(Token::Accent))
+                .line("", ui.fg(Token::Text))
+                .line(
+                    "Enter for a new word  ·  Q to quit",
+                    ui.fg(Token::TextMuted),
+                )
+                .render(frame, content, &ui),
+            Phase::Typing => {}
+        }
+    }
+}
+
+/// Tile width in the guess grid.
+const TILE_W: u16 = 5;
+/// On-screen keyboard geometry: three rows, widest is ten 4-column keys.
+const KB_ROWS: usize = 3;
+const KB_WIDTH: u16 = 40;
+
+impl Wordle {
+    /// The secret, upper-cased, for the end-of-game overlay.
+    fn answer_text(&self) -> String {
+        self.secret.iter().collect::<String>().to_uppercase()
+    }
+
+    /// QWERTY keyboard tinted with each letter's best-known mark — the
+    /// player's running memory of what they have ruled out.
+    fn render_keyboard(&self, frame: &mut Frame<'_>, area: Rect, ui: &Ui<'_>) {
+        let marks = self.keyboard_marks();
+        let rows: [&str; KB_ROWS] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+        let lines: Vec<Line<'_>> = rows
+            .iter()
+            .map(|row| {
+                let mut spans: Vec<Span<'_>> = Vec::with_capacity(row.len() * 2);
+                for c in row.chars() {
+                    let mark = marks[(c as u8 - b'a') as usize].1;
+                    let (fg, bg) = match mark {
+                        Some(m) => (Token::Background, token_for_mark(m)),
+                        None => (Token::Text, Token::Surface),
                     };
-                    let style = Style::default()
-                        .fg(theme.color(Token::Text, tier))
-                        .bg(theme.color(Token::Surface, tier))
-                        .add_modifier(Modifier::BOLD);
-                    spans.push(Span::styled(label, style));
-                    spans.push(Span::raw(" "));
-                }
-            } else {
-                for _ in 0..LEN {
                     spans.push(Span::styled(
-                        "   ".to_string(),
-                        Style::default().bg(theme.color(Token::Surface, tier)),
+                        format!(" {} ", c.to_ascii_uppercase()),
+                        Style::default()
+                            .fg(ui.color(fg))
+                            .bg(ui.color(bg))
+                            .add_modifier(Modifier::BOLD),
                     ));
                     spans.push(Span::raw(" "));
                 }
-            }
-            lines.push(Line::from(spans));
-        }
-        frame.render_widget(
-            Paragraph::new(lines).alignment(Alignment::Center),
-            chunks[0],
-        );
-
-        // On-screen keyboard with mark colors.
-        let kb_marks = self.keyboard_marks();
-        let rows: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
-        let mut kb_lines: Vec<Line<'_>> = Vec::new();
-        for r in rows {
-            let mut spans: Vec<Span<'_>> = Vec::with_capacity(r.len());
-            for c in r.chars() {
-                let idx = (c as u8 - b'a') as usize;
-                let mark = kb_marks[idx].1;
-                let (fg, bg) = match mark {
-                    Some(m) => (
-                        theme.color(Token::Background, tier),
-                        theme.color(token_for_mark(m), tier),
-                    ),
-                    None => (
-                        theme.color(Token::Text, tier),
-                        theme.color(Token::Surface, tier),
-                    ),
-                };
-                spans.push(Span::styled(
-                    format!(" {} ", c.to_ascii_uppercase()),
-                    Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD),
-                ));
-                spans.push(Span::raw(" "));
-            }
-            kb_lines.push(Line::from(spans));
-        }
-        frame.render_widget(
-            Paragraph::new(kb_lines).alignment(Alignment::Center),
-            chunks[1],
-        );
-
-        let hud_text = match self.phase {
-            Phase::Typing => "[ a-z to type  ·  Backspace  ·  Enter to guess  ·  Q to quit ]".to_string(),
-            Phase::Won => format!(
-                "[ SOLVED in {}!  ·  Enter for new word  ·  Q quit ]",
-                self.history.len()
-            ),
-            Phase::Lost => format!(
-                "[ Out of guesses — word was {}  ·  Enter for new word  ·  Q quit ]",
-                self.secret.iter().collect::<String>().to_uppercase()
-            ),
-        };
-        let hud_color = match self.phase {
-            Phase::Won => theme.color(Token::Success, tier),
-            Phase::Lost => theme.color(Token::Hazard, tier),
-            Phase::Typing => theme.color(Token::TextMuted, tier),
-        };
-        frame.render_widget(
-            Paragraph::new(hud_text)
-                .style(Style::default().fg(hud_color))
-                .alignment(Alignment::Center),
-            chunks[2],
-        );
+                spans.pop();
+                Line::from(spans)
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), area);
     }
 }
 
@@ -415,9 +435,9 @@ mod tests {
         // position 2 'o' should be gray (not yellow).
         let m = Wordle::score(s("robot"), s("boost"));
         assert_eq!(m[0], Mark::Yellow); // B not in robot
-        // Wait: 'b' isn't in robot. Re-check: r o b o t — b IS in robot
-        // (position 2). So m[0] (the B) should be yellow.
-        // Position 1 (O) lines up with secret position 1 (O) -> green.
+                                        // Wait: 'b' isn't in robot. Re-check: r o b o t — b IS in robot
+                                        // (position 2). So m[0] (the B) should be yellow.
+                                        // Position 1 (O) lines up with secret position 1 (O) -> green.
         assert_eq!(m[1], Mark::Green);
         // Position 2 (O) — secret has another O at pos 3, but it's still
         // available. So this O matches as yellow.

@@ -9,12 +9,13 @@
 use std::num::NonZeroU32;
 
 use arcade_core::{Action, AppEvent, KeyCode, Rng, SessionResult, Tick};
-use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
+use arcade_ui::ratatui::layout::Rect;
 use arcade_ui::ratatui::style::{Modifier, Style};
 use arcade_ui::ratatui::text::{Line, Span};
-use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
+use arcade_ui::ratatui::widgets::Paragraph;
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
+use arcade_ui::widgets::{self, hint, panel, stat_in, Board, Chrome, Face, Overlay, Ui};
 use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 const N: usize = 8;
@@ -44,9 +45,14 @@ enum Phase {
 }
 
 const DIRS: [(isize, isize); 8] = [
-    (-1, -1), (-1, 0), (-1, 1),
-    (0, -1),           (0, 1),
-    (1, -1),  (1, 0),  (1, 1),
+    (-1, -1),
+    (-1, 0),
+    (-1, 1),
+    (0, -1),
+    (0, 1),
+    (1, -1),
+    (1, 0),
+    (1, 1),
 ];
 
 #[derive(Debug)]
@@ -166,14 +172,14 @@ impl Reversi {
     /// Static-position evaluation. Higher = better for `disc`.
     fn evaluate(grid: &[[Disc; N]; N], disc: Disc) -> i32 {
         const WEIGHTS: [[i32; N]; N] = [
-            [100, -20, 10,  5,  5, 10, -20, 100],
+            [100, -20, 10, 5, 5, 10, -20, 100],
             [-20, -50, -2, -2, -2, -2, -50, -20],
-            [ 10,  -2,  1,  1,  1,  1,  -2,  10],
-            [  5,  -2,  1,  0,  0,  1,  -2,   5],
-            [  5,  -2,  1,  0,  0,  1,  -2,   5],
-            [ 10,  -2,  1,  1,  1,  1,  -2,  10],
+            [10, -2, 1, 1, 1, 1, -2, 10],
+            [5, -2, 1, 0, 0, 1, -2, 5],
+            [5, -2, 1, 0, 0, 1, -2, 5],
+            [10, -2, 1, 1, 1, 1, -2, 10],
             [-20, -50, -2, -2, -2, -2, -50, -20],
-            [100, -20, 10,  5,  5, 10, -20, 100],
+            [100, -20, 10, 5, 5, 10, -20, 100],
         ];
         let opp = disc.opposite();
         let mut score = 0;
@@ -337,103 +343,169 @@ impl Screen for Reversi {
     }
 
     fn render(&mut self, frame: &mut Frame<'_>, area: Rect, ctx: &mut RuntimeCtx<'_>) {
-        let theme = ctx.theme;
-        let tier = ctx.settings.color_override.resolve(ctx.capabilities.color);
+        let ui = Ui::new(ctx);
+        let board = Board::new(N as u16, N as u16, CELL_W).cell_h(2);
+        let stage_w = board.width() + 1 + SIDE_W;
+        if widgets::too_small(frame, area, &ui, stage_w + 2, board.height() + 4) {
+            return;
+        }
 
         let black = Self::count(&self.grid, Disc::Black);
         let white = Self::count(&self.grid, Disc::White);
-        let outer = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(theme.color(Token::Border, tier)))
-            .title(Line::from(vec![
-                Span::styled(
-                    " Reversi ",
-                    Style::default()
-                        .fg(theme.color(Token::Background, tier))
-                        .bg(theme.color(Token::Accent, tier))
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(format!("  you=⬤  cpu=○  {black}-{white}  seed {}", self.seed)),
-            ]));
-        let inner = outer.inner(area);
-        frame.render_widget(outer, area);
-
-        let chunks = Layout::default()
-            .direction(LayoutDir::Vertical)
-            .constraints([Constraint::Min(N as u16 + 2), Constraint::Length(2)])
-            .split(inner);
-        let board_area = chunks[0];
-        let hud_area = chunks[1];
-
         let legal = if self.phase == Phase::PlayerTurn {
             Self::legal_moves(&self.grid, Disc::Black)
         } else {
             Vec::new()
         };
 
-        let mut lines: Vec<Line<'_>> = Vec::with_capacity(N);
-        for y in 0..N {
-            let mut spans: Vec<Span<'_>> = Vec::with_capacity(N);
-            for x in 0..N {
-                let is_cursor = x == self.cx && y == self.cy && self.phase == Phase::PlayerTurn;
-                let is_legal = legal.iter().any(|&(lx, ly)| lx == x && ly == y);
-                let (label, fg_token) = match self.grid[y][x] {
-                    Disc::Empty => {
-                        if is_legal {
-                            (" + ", Token::Success)
-                        } else {
-                            (" · ", Token::TextMuted)
-                        }
-                    }
-                    Disc::Black => (" ⬤ ", Token::Slot1),
-                    Disc::White => (" ○ ", Token::Slot4),
-                };
-                let mut style = Style::default()
-                    .fg(theme.color(fg_token, tier))
-                    .bg(theme.color(Token::Surface, tier))
-                    .add_modifier(Modifier::BOLD);
-                if is_cursor {
-                    style = style.add_modifier(Modifier::REVERSED);
-                }
-                spans.push(Span::styled(label.to_string(), style));
+        let mut chrome = Chrome::new("Reversi")
+            .stats(vec![
+                stat_in("you", black, Token::Text),
+                stat_in("cpu", white, Token::AccentAlt),
+            ])
+            .hints(vec![
+                hint(ui.pick("←↓↑→", "wasd"), "move"),
+                hint("enter", "place"),
+                hint("r", "new game"),
+                hint("q", "quit"),
+            ]);
+        chrome = match self.phase {
+            Phase::PlayerTurn => chrome.status(
+                format!("{} MOVES", legal.len()),
+                if legal.is_empty() {
+                    Token::Warning
+                } else {
+                    Token::Accent
+                },
+            ),
+            Phase::CpuTurn => chrome.status("CPU THINKING", Token::TextMuted),
+            Phase::Done => chrome.status("FINAL", Token::Warning),
+        };
+        let content = chrome.render(frame, area, &ui);
+
+        let stage = widgets::center(content, stage_w, board.height());
+        let board_area = Rect {
+            width: board.width(),
+            ..stage
+        };
+        let felt = ui.color(Token::Surface);
+        board.render(frame, board_area, &ui, "", |x, y| {
+            let (x, y) = (x as usize, y as usize);
+            let cursor = x == self.cx && y == self.cy && self.phase == Phase::PlayerTurn;
+            let bg = if cursor {
+                ui.color(Token::Disabled)
+            } else {
+                felt
+            };
+            match self.grid[y][x] {
+                Disc::Black => Face::new(
+                    ui.pick("●●", "XX"),
+                    Style::default()
+                        .fg(ui.color(Token::Text))
+                        .bg(bg)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Disc::White => Face::new(
+                    ui.pick("●●", "OO"),
+                    Style::default()
+                        .fg(ui.color(Token::AccentAlt))
+                        .bg(bg)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                // Marking every legal square turns Reversi from guesswork
+                // into a real decision.
+                Disc::Empty if legal.iter().any(|&(lx, ly)| lx == x && ly == y) => Face::new(
+                    ui.pick("◌", "+"),
+                    Style::default().fg(ui.color(Token::Success)).bg(bg),
+                ),
+                Disc::Empty => Face::new(
+                    ui.pick("·", "."),
+                    Style::default().fg(ui.color(Token::Disabled)).bg(bg),
+                ),
             }
-            lines.push(Line::from(spans));
-        }
-        frame.render_widget(
-            Paragraph::new(lines).alignment(Alignment::Center),
-            board_area,
+        });
+
+        render_score(
+            frame,
+            Rect {
+                x: stage.x + board.width() + 1,
+                width: SIDE_W,
+                ..stage
+            },
+            &ui,
+            black,
+            white,
         );
 
-        let hud_text = match self.phase {
-            Phase::PlayerTurn => {
-                "[ arrows / WASD / hjkl move  ·  Enter / Space play  ·  Q quit ]".to_string()
-            }
-            Phase::CpuTurn => "[ CPU is thinking… ]".to_string(),
-            Phase::Done => match black.cmp(&white) {
-                std::cmp::Ordering::Greater => {
-                    format!("[ YOU WIN  {black}-{white}  ·  R new game  ·  Q quit ]")
-                }
-                std::cmp::Ordering::Less => {
-                    format!("[ CPU WINS  {white}-{black}  ·  R new game  ·  Q quit ]")
-                }
+        if self.phase == Phase::Done {
+            let (title, token, body) = match black.cmp(&white) {
+                std::cmp::Ordering::Greater => (
+                    "You Win",
+                    Token::Success,
+                    format!("{black} discs to {white}"),
+                ),
+                std::cmp::Ordering::Less => (
+                    "CPU Wins",
+                    Token::Hazard,
+                    format!("{white} discs to {black}"),
+                ),
                 std::cmp::Ordering::Equal => {
-                    "[ DRAW  ·  R new game  ·  Q quit ]".to_string()
+                    ("Draw", Token::Warning, format!("{black} discs each"))
                 }
-            },
-        };
-        let hud_color = match self.phase {
-            Phase::Done if black > white => theme.color(Token::Success, tier),
-            Phase::Done if white > black => theme.color(Token::Hazard, tier),
-            Phase::Done => theme.color(Token::Warning, tier),
-            _ => theme.color(Token::TextMuted, tier),
-        };
-        frame.render_widget(
-            Paragraph::new(hud_text)
-                .style(Style::default().fg(hud_color))
-                .alignment(Alignment::Center),
-            hud_area,
-        );
+            };
+            Overlay::new(title, token)
+                .line(body, ui.bold(Token::Accent))
+                .line("", ui.fg(Token::Text))
+                .line("R for a new game  ·  Q to quit", ui.fg(Token::TextMuted))
+                .render(frame, content, &ui);
+        }
     }
+}
+
+/// Four columns by two rows per square. Terminal cells are roughly
+/// 1:2, so this is what makes an 8x8 board actually look square.
+const CELL_W: u16 = 4;
+/// Width of the score column beside the board.
+const SIDE_W: u16 = 20;
+
+/// Score column: a proportional bar plus raw counts, so the swing of a big
+/// flip is visible at a glance.
+fn render_score(frame: &mut Frame<'_>, area: Rect, ui: &Ui<'_>, black: u32, white: u32) {
+    let block = panel(ui, "score");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width == 0 {
+        return;
+    }
+
+    let total = (black + white).max(1) as usize;
+    let bar_w = usize::from(inner.width);
+    let black_w = black as usize * bar_w / total;
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(ui.pick("● you ", "X you "), ui.bold(Token::Text)),
+            Span::styled(black.to_string(), ui.bold(Token::Accent)),
+        ]),
+        Line::from(vec![
+            Span::styled(ui.pick("● cpu ", "O cpu "), ui.bold(Token::AccentAlt)),
+            Span::styled(white.to_string(), ui.bold(Token::Accent)),
+        ]),
+        Line::raw(""),
+        Line::from(vec![
+            Span::styled(ui.pick("█", "#").repeat(black_w), ui.fg(Token::Text)),
+            Span::styled(
+                ui.pick("█", "-").repeat(bar_w - black_w),
+                ui.fg(Token::AccentAlt),
+            ),
+        ]),
+        Line::raw(""),
+    ];
+    let empty = (N * N) as u32 - black - white;
+    lines.push(Line::from(Span::styled(
+        format!("{empty} squares open"),
+        ui.fg(Token::TextMuted),
+    )));
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 #[cfg(test)]

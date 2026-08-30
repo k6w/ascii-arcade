@@ -11,15 +11,18 @@ use std::num::NonZeroU32;
 
 use arcade_core::score::HighScore;
 use arcade_core::{Action, AppEvent, KeyCode, Rng, SessionResult};
-use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
+use arcade_ui::ratatui::layout::Rect;
 use arcade_ui::ratatui::style::{Modifier, Style};
-use arcade_ui::ratatui::text::{Line, Span};
-use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
+use arcade_ui::widgets::{self, hint, stat, Board, Chrome, Face, Overlay, Ui};
 use arcade_ui::{RuntimeCtx, Screen, ScreenOutcome};
 
 const SIZE: usize = 4;
+/// Tile size in terminal cells — wide and tall enough that a four-digit
+/// tile has room to breathe.
+const CELL_W: u16 = 8;
+const CELL_H: u16 = 3;
 const WIN_TILE: u32 = 2048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,8 +208,7 @@ impl TwentyFortyEight {
             } else if self.check_lost() {
                 self.phase = Phase::Lost;
             }
-            return prev != self.phase
-                && matches!(self.phase, Phase::Won | Phase::Lost);
+            return prev != self.phase && matches!(self.phase, Phase::Won | Phase::Lost);
         }
         false
     }
@@ -293,100 +295,79 @@ impl Screen for TwentyFortyEight {
     }
 
     fn render(&mut self, frame: &mut Frame<'_>, area: Rect, ctx: &mut RuntimeCtx<'_>) {
-        let theme = ctx.theme;
-        let tier = ctx.settings.color_override.resolve(ctx.capabilities.color);
-
-        let outer = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(theme.color(Token::Border, tier)))
-            .title(Line::from(vec![
-                Span::styled(
-                    " 2048 ",
-                    Style::default()
-                        .fg(theme.color(Token::Background, tier))
-                        .bg(theme.color(Token::Accent, tier))
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(format!("  score {}  seed {}", self.score, self.seed)),
-            ]));
-        let inner = outer.inner(area);
-        frame.render_widget(outer, area);
-
-        let chunks = Layout::default()
-            .direction(LayoutDir::Vertical)
-            .constraints([Constraint::Min(SIZE as u16 * 3 + 2), Constraint::Length(2)])
-            .split(inner);
-        let board_area = chunks[0];
-        let hud_area = chunks[1];
-
-        // Render the 4x4 grid as cells of 7 chars wide x 3 rows tall.
-        let cell_w: u16 = 7;
-        let cell_h: u16 = 3;
-        let board_w = u16::try_from(SIZE).unwrap_or(0) * cell_w;
-        let board_h = u16::try_from(SIZE).unwrap_or(0) * cell_h;
-        let pad_x = board_area.width.saturating_sub(board_w) / 2;
-        let pad_y = board_area.height.saturating_sub(board_h) / 2;
-
-        let mut lines: Vec<Line<'_>> = Vec::with_capacity(usize::from(board_h));
-        for _ in 0..pad_y {
-            lines.push(Line::raw(""));
+        let ui = Ui::new(ctx);
+        let board = Board::new(SIZE as u16, SIZE as u16, CELL_W)
+            .cell_h(CELL_H)
+            .gap(1);
+        if widgets::too_small(frame, area, &ui, board.width() + 2, board.height() + 4) {
+            return;
         }
-        for r in 0..SIZE {
-            for sub in 0..cell_h {
-                let mut spans: Vec<Span<'_>> = Vec::with_capacity(SIZE * 2 + 1);
-                spans.push(Span::raw(" ".repeat(usize::from(pad_x))));
-                for c in 0..SIZE {
-                    let v = self.grid[r][c];
-                    let label = if v == 0 { String::new() } else { v.to_string() };
-                    let bg_token = tile_token(v);
-                    let fg_token = if v <= 4 { Token::Text } else { Token::Background };
-                    let style = Style::default()
-                        .fg(theme.color(fg_token, tier))
-                        .bg(theme.color(bg_token, tier))
-                        .add_modifier(Modifier::BOLD);
-                    let content = if sub == 1 {
-                        // Middle row carries the label centered.
-                        let pad = (cell_w as usize).saturating_sub(label.len()) / 2;
-                        let right = (cell_w as usize)
-                            .saturating_sub(label.len())
-                            .saturating_sub(pad);
-                        format!("{}{}{}", " ".repeat(pad), label, " ".repeat(right))
-                    } else {
-                        " ".repeat(usize::from(cell_w))
-                    };
-                    spans.push(Span::styled(content, style));
-                }
-                lines.push(Line::from(spans));
+
+        let highest = self.grid.iter().flatten().copied().max().unwrap_or(0);
+        let mut chrome = Chrome::new("2048")
+            .stats(vec![
+                stat("score", self.score),
+                stat("best tile", highest),
+                stat("seed", self.seed),
+            ])
+            .hints(vec![
+                hint(ui.pick("←↓↑→", "wasd"), "slide"),
+                hint("r", "restart"),
+                hint("q", "quit"),
+            ]);
+        chrome = match self.phase {
+            Phase::Playing => chrome,
+            Phase::Won => chrome.status("2048!", Token::Success),
+            Phase::Lost => chrome.status("NO MOVES", Token::Hazard),
+        };
+        let content = chrome.render(frame, area, &ui);
+
+        let rect = widgets::center(content, board.width(), board.height());
+        board.render(frame, rect, &ui, "", |c, r| {
+            let v = self.grid[r as usize][c as usize];
+            let bg = ui.color(tile_token(v));
+            if v == 0 {
+                return Face::blank(bg);
             }
-        }
-        let board = Paragraph::new(lines).alignment(Alignment::Left);
-        frame.render_widget(board, board_area);
+            Face::new(
+                v.to_string(),
+                Style::default()
+                    .fg(ui.color(if v <= 4 {
+                        Token::Text
+                    } else {
+                        Token::Background
+                    }))
+                    .bg(bg)
+                    .add_modifier(Modifier::BOLD),
+            )
+        });
 
-        let hud_text = match self.phase {
-            Phase::Playing => "[ arrows / WASD / hjkl move  ·  Q quit ]".to_string(),
-            Phase::Won => format!(
-                "[ YOU WIN! score {}  ·  R restart  ·  Q quit (keep playing for higher score) ]",
-                self.score
-            ),
-            Phase::Lost => format!(
-                "[ GAME OVER  ·  score {}  ·  R restart  ·  Q quit ]",
-                self.score
-            ),
-        };
-        let hud_color = match self.phase {
-            Phase::Playing => theme.color(Token::TextMuted, tier),
-            Phase::Won => theme.color(Token::Success, tier),
-            Phase::Lost => theme.color(Token::Hazard, tier),
-        };
-        let hud = Paragraph::new(hud_text)
-            .style(Style::default().fg(hud_color))
-            .alignment(Alignment::Center);
-        frame.render_widget(hud, hud_area);
+        match self.phase {
+            Phase::Won => Overlay::new("2048", Token::Success)
+                .line("You built the 2048 tile.", ui.bold(Token::Accent))
+                .line(format!("Score {}", self.score), ui.fg(Token::Text))
+                .line("", ui.fg(Token::Text))
+                .line(
+                    "Keep sliding for a higher score  ·  R restart  ·  Q quit",
+                    ui.fg(Token::TextMuted),
+                )
+                .render(frame, content, &ui),
+            Phase::Lost => Overlay::new("No Moves Left", Token::Hazard)
+                .line(
+                    format!("Final score {}", self.score),
+                    ui.bold(Token::Accent),
+                )
+                .line(format!("Highest tile {highest}"), ui.fg(Token::TextMuted))
+                .line("", ui.fg(Token::Text))
+                .line("R to play again  ·  Q to quit", ui.fg(Token::TextMuted))
+                .render(frame, content, &ui),
+            Phase::Playing => {}
+        }
     }
 }
 
-/// Map a tile value to a palette slot. Empty cells use Surface; small
-/// tiles use TextMuted; bigger tiles cycle through Slot1..Slot8.
+/// Background token for a tile value. Powers of two walk the slot ramp so a
+/// board's progress reads as a colour gradient at a glance.
 fn tile_token(v: u32) -> Token {
     match v {
         0 => Token::Surface,

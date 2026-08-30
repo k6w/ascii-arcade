@@ -8,12 +8,11 @@
 use std::num::NonZeroU32;
 
 use arcade_core::{AppEvent, KeyCode, Rng, Tick};
-use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
-use arcade_ui::ratatui::style::{Modifier, Style};
-use arcade_ui::ratatui::text::{Line, Span};
-use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
+use arcade_ui::ratatui::layout::Rect;
+use arcade_ui::ratatui::style::Style;
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
+use arcade_ui::widgets::{self, hint, stat, stat_in, Board, Chrome, Face, Ui};
 use arcade_ui::{RuntimeCtx, Screen, ScreenOutcome};
 
 const W: usize = 64;
@@ -237,80 +236,84 @@ impl Screen for Life {
     }
 
     fn render(&mut self, frame: &mut Frame<'_>, area: Rect, ctx: &mut RuntimeCtx<'_>) {
-        let theme = ctx.theme;
-        let tier = ctx.settings.color_override.resolve(ctx.capabilities.color);
-
-        let outer = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(theme.color(Token::Border, tier)))
-            .title(Line::from(vec![
-                Span::styled(
-                    " Life ",
-                    Style::default()
-                        .fg(theme.color(Token::Background, tier))
-                        .bg(theme.color(Token::Accent, tier))
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(format!(
-                    "  generation {}  rate {:.0} gen/s  {}  seed {}",
-                    self.generation,
-                    1.0 / self.step_secs,
-                    if self.running { "RUNNING" } else { "PAUSED" },
-                    self.seed,
-                )),
-            ]));
-        let inner = outer.inner(area);
-        frame.render_widget(outer, area);
-
-        let chunks = Layout::default()
-            .direction(LayoutDir::Vertical)
-            .constraints([Constraint::Min(H as u16), Constraint::Length(2)])
-            .split(inner);
-        let board_area = chunks[0];
-        let hud_area = chunks[1];
-
-        let mut lines: Vec<Line<'_>> = Vec::with_capacity(H);
-        for y in 0..H {
-            let mut spans: Vec<Span<'_>> = Vec::with_capacity(W);
-            for x in 0..W {
-                let live = self.alive(x, y);
-                let is_cursor = x == self.cx && y == self.cy && !self.running;
-                let label = match (live, is_cursor) {
-                    (true, _) => "▣",
-                    (false, true) => "·",
-                    (false, false) => " ",
-                };
-                let fg = if live {
-                    theme.color(Token::Accent, tier)
-                } else if is_cursor {
-                    theme.color(Token::Cursor, tier)
-                } else {
-                    theme.color(Token::Surface, tier)
-                };
-                let mut style = Style::default().fg(fg).add_modifier(Modifier::BOLD);
-                if is_cursor {
-                    style = style.add_modifier(Modifier::REVERSED);
-                }
-                spans.push(Span::styled(label.to_string(), style));
-            }
-            lines.push(Line::from(spans));
+        let ui = Ui::new(ctx);
+        let board = Board::new(W as u16, H as u16, 1);
+        if widgets::too_small(frame, area, &ui, board.width() + 2, board.height() + 4) {
+            return;
         }
-        frame.render_widget(
-            Paragraph::new(lines).alignment(Alignment::Center),
-            board_area,
-        );
 
-        let hud = if self.running {
-            "[ P pause  ·  +/- speed  ·  C clear  ·  Q quit ]"
+        let population = self.cells.iter().filter(|c| **c).count();
+        let hints = if self.running {
+            vec![
+                hint("p", "pause"),
+                hint("+/-", "speed"),
+                hint("c", "clear"),
+                hint("q", "quit"),
+            ]
         } else {
-            "[ arrows / WASD / hjkl move  ·  Space toggle  ·  N step  ·  P run  ·  1 glider 2 R-pent 3 blob  ·  X random  ·  C clear  ·  Q quit ]"
+            vec![
+                hint(ui.pick("←↓↑→", "wasd"), "move"),
+                hint("space", "toggle"),
+                hint("n", "step"),
+                hint("p", "run"),
+                hint("1/2/3", "patterns"),
+                hint("x", "random"),
+                hint("c", "clear"),
+                hint("q", "quit"),
+            ]
         };
-        frame.render_widget(
-            Paragraph::new(hud)
-                .style(Style::default().fg(theme.color(Token::TextMuted, tier)))
-                .alignment(Alignment::Center),
-            hud_area,
-        );
+        let content = Chrome::new("Conway's Life")
+            .stats(vec![
+                stat("gen", self.generation),
+                stat_in(
+                    "population",
+                    population,
+                    if population == 0 {
+                        Token::Disabled
+                    } else {
+                        Token::Text
+                    },
+                ),
+                stat("rate", format!("{:.0}/s", 1.0 / self.step_secs)),
+                stat("seed", self.seed),
+            ])
+            .hints(hints)
+            .status(
+                if self.running { "RUNNING" } else { "EDITING" },
+                if self.running {
+                    Token::Success
+                } else {
+                    Token::AccentAlt
+                },
+            )
+            .render(frame, area, &ui);
+
+        let rect = widgets::center(content, board.width(), board.height());
+        let surface = ui.color(Token::Surface);
+        board.render(frame, rect, &ui, "", |x, y| {
+            let live = self.alive(x as usize, y as usize);
+            let cursor = !self.running && x as usize == self.cx && y as usize == self.cy;
+            match (live, cursor) {
+                (true, true) => Face::new(
+                    ui.pick("▣", "#"),
+                    Style::default()
+                        .fg(ui.color(Token::Background))
+                        .bg(ui.color(Token::Cursor)),
+                ),
+                (true, false) => Face::new(
+                    ui.pick("▣", "#"),
+                    Style::default().fg(ui.color(Token::Accent)).bg(surface),
+                ),
+                (false, true) => Face::new(" ", Style::default().bg(ui.color(Token::Cursor))),
+                // A sparse dot lattice keeps the torus readable when the
+                // population is small without drowning out live cells.
+                (false, false) if x % 4 == 0 && y % 2 == 0 => Face::new(
+                    ui.pick("·", " "),
+                    Style::default().fg(ui.color(Token::Disabled)).bg(surface),
+                ),
+                (false, false) => Face::blank(surface),
+            }
+        });
     }
 }
 

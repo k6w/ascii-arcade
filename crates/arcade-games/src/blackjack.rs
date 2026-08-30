@@ -9,12 +9,13 @@
 use std::num::NonZeroU32;
 
 use arcade_core::{AppEvent, KeyCode, Rng, SessionResult};
-use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
-use arcade_ui::ratatui::style::{Modifier, Style};
+use arcade_ui::ratatui::layout::{Alignment, Rect};
+use arcade_ui::ratatui::style::Style;
 use arcade_ui::ratatui::text::{Line, Span};
-use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
+use arcade_ui::ratatui::widgets::Paragraph;
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
+use arcade_ui::widgets::{self, hint, stat, stat_in, Chrome, Overlay, Ui};
 use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 const STARTING_CHIPS: i64 = 1000;
@@ -166,7 +167,10 @@ impl BlackJack {
         if self.deck.len() < 8 {
             self.shuffle_new_deck(rng);
         }
-        self.deck.pop().unwrap_or(Card { rank: 1, suit: Suit::Spades })
+        self.deck.pop().unwrap_or(Card {
+            rank: 1,
+            suit: Suit::Spades,
+        })
     }
 
     fn start_round(&mut self, rng: &mut Rng) {
@@ -332,139 +336,244 @@ impl Screen for BlackJack {
     }
 
     fn render(&mut self, frame: &mut Frame<'_>, area: Rect, ctx: &mut RuntimeCtx<'_>) {
-        let theme = ctx.theme;
-        let tier = ctx.settings.color_override.resolve(ctx.capabilities.color);
-        let unicode = matches!(ctx.settings.glyphs, arcade_ui::settings::GlyphMode::Unicode);
+        let ui = Ui::new(ctx);
+        let stage_h = HAND_H * 2 + 3;
+        if widgets::too_small(frame, area, &ui, 46, stage_h + 4) {
+            return;
+        }
 
-        let outer = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(theme.color(Token::Border, tier)))
-            .title(Line::from(vec![
-                Span::styled(
-                    " Black Jack ",
-                    Style::default()
-                        .fg(theme.color(Token::Background, tier))
-                        .bg(theme.color(Token::Accent, tier))
-                        .add_modifier(Modifier::BOLD),
+        let hide_hole = self.phase == Phase::PlayerTurn;
+        let (player_val, player_soft) = hand_value(&self.player);
+        let (dealer_val, _) = hand_value(&self.dealer);
+
+        let mut chrome = Chrome::new("Black Jack")
+            .stats(vec![
+                stat_in(
+                    "chips",
+                    self.chips,
+                    if self.chips >= STARTING_CHIPS {
+                        Token::Success
+                    } else {
+                        Token::Text
+                    },
                 ),
-                Span::raw(format!("  chips {}  bet {}  seed {}", self.chips, BET, self.seed)),
-            ]));
-        let inner = outer.inner(area);
-        frame.render_widget(outer, area);
-
-        let chunks = Layout::default()
-            .direction(LayoutDir::Vertical)
-            .constraints([
-                Constraint::Length(5), // dealer
-                Constraint::Length(5), // player
-                Constraint::Length(2), // hud
+                stat("bet", BET),
+                stat("peak", self.peak_chips),
             ])
-            .split(inner);
+            .hints(match self.phase {
+                Phase::PlayerTurn => vec![hint("h", "hit"), hint("s", "stand"), hint("q", "quit")],
+                _ => vec![
+                    hint("enter", "next hand"),
+                    hint("r", "rebuy"),
+                    hint("q", "quit"),
+                ],
+            });
+        if let Some((label, token)) = outcome_chip(self.phase, self.outcome) {
+            chrome = chrome.status(label, token);
+        }
+        let content = chrome.render(frame, area, &ui);
 
-        // Dealer hand: hide hole card if we're still on PlayerTurn.
-        let dealer_lines = render_hand(
-            "Dealer",
+        let stage = widgets::center(content, content.width, stage_h);
+        let dealer_area = Rect {
+            height: HAND_H + 1,
+            ..stage
+        };
+        let player_area = Rect {
+            y: stage.y + HAND_H + 2,
+            height: HAND_H + 1,
+            ..stage
+        };
+        render_hand(
+            frame,
+            dealer_area,
+            &ui,
+            "DEALER",
             &self.dealer,
-            self.phase == Phase::PlayerTurn,
-            theme,
-            tier,
-            unicode,
+            hide_hole,
+            if hide_hole { None } else { Some(dealer_val) },
+            false,
         );
-        frame.render_widget(
-            Paragraph::new(dealer_lines).alignment(Alignment::Center),
-            chunks[0],
-        );
-
-        // Player hand always fully revealed.
-        let player_lines = render_hand("You", &self.player, false, theme, tier, unicode);
-        frame.render_widget(
-            Paragraph::new(player_lines).alignment(Alignment::Center),
-            chunks[1],
+        render_hand(
+            frame,
+            player_area,
+            &ui,
+            "YOU",
+            &self.player,
+            false,
+            Some(player_val),
+            player_soft,
         );
 
-        let hud_text = match (self.phase, self.outcome) {
-            (Phase::PlayerTurn, _) => "[ H Hit  ·  S Stand  ·  Q Quit ]".to_string(),
-            (Phase::DealerTurn, _) => "[ Dealer playing… ]".to_string(),
-            (Phase::Settled, Outcome::PlayerBlackjack) => {
-                format!("[ BLACKJACK!  +{} chips  ·  Enter for next hand  ·  Q quit ]", (BET * 3) / 2)
-            }
-            (Phase::Settled, Outcome::PlayerWin) => {
-                format!("[ You win!  +{BET} chips  ·  Enter for next hand  ·  Q quit ]")
-            }
-            (Phase::Settled, Outcome::Push) => {
-                "[ Push.  Bet returned  ·  Enter for next hand  ·  Q quit ]".to_string()
-            }
-            (Phase::Settled, Outcome::DealerWin) => {
-                format!("[ Dealer wins.  −{BET} chips  ·  Enter for next hand  ·  Q quit ]")
-            }
-            (Phase::Settled, Outcome::PlayerBust) => {
-                format!("[ BUST.  −{BET} chips  ·  Enter for next hand  ·  Q quit ]")
-            }
-            (Phase::Settled, Outcome::None) => {
-                if self.chips < BET {
-                    "[ Out of chips.  R rebuy ·  Q quit ]".to_string()
-                } else {
-                    "[ Enter for next hand  ·  Q quit ]".to_string()
-                }
-            }
-        };
-        let hud_color = match self.outcome {
-            Outcome::PlayerWin | Outcome::PlayerBlackjack => theme.color(Token::Success, tier),
-            Outcome::PlayerBust | Outcome::DealerWin => theme.color(Token::Hazard, tier),
-            Outcome::Push => theme.color(Token::Warning, tier),
-            Outcome::None => theme.color(Token::TextMuted, tier),
-        };
-        frame.render_widget(
-            Paragraph::new(hud_text)
-                .style(Style::default().fg(hud_color))
-                .alignment(Alignment::Center),
-            chunks[2],
-        );
+        if self.phase == Phase::Settled {
+            let (title, token, body) = settle_text(self.outcome, self.chips);
+            Overlay::new(title, token)
+                .line(body, ui.bold(Token::Accent))
+                .line(format!("Chips: {}", self.chips), ui.fg(Token::Text))
+                .line("", ui.fg(Token::Text))
+                .line(
+                    if self.chips < BET {
+                        "R to rebuy  ·  Q to quit"
+                    } else {
+                        "Enter for the next hand  ·  Q to quit"
+                    },
+                    ui.fg(Token::TextMuted),
+                )
+                .render(frame, content, &ui);
+        }
     }
 }
 
+/// Card art size: five columns wide, four rows tall.
+const CARD_W: usize = 7;
+const CARD_H: u16 = 5;
+const HAND_H: u16 = CARD_H + 1;
+
+/// One labelled hand: a caption line, then the cards drawn as small framed
+/// rectangles rather than `[3♦]` text.
+#[allow(clippy::too_many_arguments)]
 fn render_hand(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    ui: &Ui<'_>,
     label: &str,
     hand: &[Card],
     hide_second: bool,
-    theme: &arcade_ui::theme::Theme,
-    tier: arcade_ui::ColorTier,
-    unicode: bool,
-) -> Vec<Line<'static>> {
-    let (val, _) = hand_value(hand);
-    let title = if hide_second {
-        format!("{label}: ?")
-    } else {
-        format!("{label}: {val}")
-    };
-    let mut spans: Vec<Span<'static>> = Vec::with_capacity(hand.len() * 2);
-    for (i, c) in hand.iter().enumerate() {
-        if hide_second && i == 1 {
-            spans.push(Span::styled(
-                "[??]  ".to_string(),
-                Style::default().fg(theme.color(Token::TextMuted, tier)),
-            ));
-            continue;
-        }
-        let suit_glyph = if unicode { c.suit.glyph() } else { c.suit.ascii() };
-        let label = format!("[{}{}]  ", c.rank_label(), suit_glyph);
-        spans.push(Span::styled(
-            label,
-            Style::default()
-                .fg(theme.color(c.suit.token(), tier))
-                .add_modifier(Modifier::BOLD),
-        ));
+    value: Option<u8>,
+    soft: bool,
+) {
+    let mut caption = vec![
+        Span::styled(format!("{label}  "), ui.bold(Token::TextMuted)),
+        Span::styled(
+            value.map_or_else(|| "?".to_string(), |v| v.to_string()),
+            ui.bold(match value {
+                Some(v) if v > 21 => Token::Hazard,
+                Some(21) => Token::Success,
+                _ => Token::Accent,
+            }),
+        ),
+    ];
+    if soft && value.is_some_and(|v| v <= 21) {
+        caption.push(Span::styled("  soft", ui.fg(Token::TextMuted)));
     }
+    frame.render_widget(
+        Paragraph::new(Line::from(caption)).alignment(Alignment::Center),
+        Rect { height: 1, ..area },
+    );
+
+    // Compose all cards side by side, row band by row band.
+    let arts: Vec<(Vec<String>, Token)> = hand
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            if hide_second && i == 1 {
+                (card_back(ui), Token::TextMuted)
+            } else {
+                (card_face(*c, ui), c.suit.token())
+            }
+        })
+        .collect();
+
+    let mut lines: Vec<Line<'_>> = Vec::with_capacity(usize::from(CARD_H));
+    for row in 0..usize::from(CARD_H) {
+        let mut spans: Vec<Span<'_>> = Vec::with_capacity(arts.len() * 2);
+        for (art, token) in &arts {
+            spans.push(Span::styled(
+                art[row].clone(),
+                Style::default()
+                    .fg(ui.color(*token))
+                    .bg(ui.color(Token::Surface)),
+            ));
+            spans.push(Span::raw(" "));
+        }
+        spans.pop();
+        lines.push(Line::from(spans));
+    }
+    frame.render_widget(
+        Paragraph::new(lines).alignment(Alignment::Center),
+        Rect {
+            y: area.y + 1,
+            height: CARD_H,
+            ..area
+        },
+    );
+}
+
+/// Four rows of art for a face-up card.
+fn card_face(c: Card, ui: &Ui<'_>) -> Vec<String> {
+    let (tl, tr, bl, br, h, v) = if ui.unicode() {
+        ("╭", "╮", "╰", "╯", "─", "│")
+    } else {
+        ("+", "+", "+", "+", "-", "|")
+    };
+    let rank = c.rank_label();
+    let suit = if ui.unicode() {
+        c.suit.glyph()
+    } else {
+        c.suit.ascii()
+    };
+    let inner = CARD_W - 2;
+    let pip = format!("{rank}{suit}");
+    let pad = inner - pip.chars().count();
     vec![
-        Line::from(Span::styled(
-            title,
-            Style::default()
-                .fg(theme.color(Token::Accent, tier))
-                .add_modifier(Modifier::BOLD),
-        )),
-        Line::raw(""),
-        Line::from(spans),
+        format!("{tl}{}{tr}", h.repeat(inner)),
+        format!("{v}{pip}{}{v}", " ".repeat(pad)),
+        format!("{v}{}{v}", widgets::pad_center(suit, inner as u16)),
+        format!("{v}{}{pip}{v}", " ".repeat(pad)),
+        format!("{bl}{}{br}", h.repeat(inner)),
     ]
+}
+
+/// Four rows of art for the dealer's hole card.
+fn card_back(ui: &Ui<'_>) -> Vec<String> {
+    let (tl, tr, bl, br, h, v) = if ui.unicode() {
+        ("╭", "╮", "╰", "╯", "─", "│")
+    } else {
+        ("+", "+", "+", "+", "-", "|")
+    };
+    let inner = CARD_W - 2;
+    let fill = ui.pick("▚", "x").repeat(inner);
+    vec![
+        format!("{tl}{}{tr}", h.repeat(inner)),
+        format!("{v}{fill}{v}"),
+        format!("{v}{fill}{v}"),
+        format!("{v}{fill}{v}"),
+        format!("{bl}{}{br}", h.repeat(inner)),
+    ]
+}
+
+/// Short status word for the footer chip.
+fn outcome_chip(phase: Phase, outcome: Outcome) -> Option<(&'static str, Token)> {
+    match (phase, outcome) {
+        (Phase::PlayerTurn, _) => Some(("YOUR MOVE", Token::Accent)),
+        (Phase::DealerTurn, _) => Some(("DEALER PLAYS", Token::TextMuted)),
+        (Phase::Settled, Outcome::PlayerBlackjack) => Some(("BLACKJACK", Token::Success)),
+        (Phase::Settled, Outcome::PlayerWin) => Some(("YOU WIN", Token::Success)),
+        (Phase::Settled, Outcome::Push) => Some(("PUSH", Token::Warning)),
+        (Phase::Settled, Outcome::DealerWin) => Some(("DEALER WINS", Token::Hazard)),
+        (Phase::Settled, Outcome::PlayerBust) => Some(("BUST", Token::Hazard)),
+        (Phase::Settled, Outcome::None) => None,
+    }
+}
+
+/// Title, tint, and body copy for the settle overlay.
+fn settle_text(outcome: Outcome, chips: i64) -> (&'static str, Token, String) {
+    match outcome {
+        Outcome::PlayerBlackjack => (
+            "Blackjack",
+            Token::Success,
+            format!("Natural 21 — you win {} chips", (BET * 3) / 2),
+        ),
+        Outcome::PlayerWin => ("You Win", Token::Success, format!("+{BET} chips")),
+        Outcome::Push => ("Push", Token::Warning, "Bet returned".to_string()),
+        Outcome::DealerWin => ("Dealer Wins", Token::Hazard, format!("−{BET} chips")),
+        Outcome::PlayerBust => ("Bust", Token::Hazard, format!("Over 21 — −{BET} chips")),
+        Outcome::None if chips < BET => (
+            "Out of Chips",
+            Token::Hazard,
+            "Not enough for another bet".to_string(),
+        ),
+        Outcome::None => ("Next Hand", Token::Accent, String::new()),
+    }
 }
 
 #[cfg(test)]
@@ -496,7 +605,11 @@ mod tests {
 
     #[test]
     fn ace_downgrades_to_one_to_avoid_bust() {
-        let h = vec![card(1, Suit::Spades), card(13, Suit::Hearts), card(5, Suit::Clubs)];
+        let h = vec![
+            card(1, Suit::Spades),
+            card(13, Suit::Hearts),
+            card(5, Suit::Clubs),
+        ];
         let (v, soft) = hand_value(&h);
         // King = 10, Ace upgraded would be 26 -> downgrade to 16.
         assert_eq!(v, 16);

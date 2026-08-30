@@ -9,12 +9,13 @@ use std::collections::HashSet;
 use std::num::NonZeroU32;
 
 use arcade_core::{AppEvent, KeyCode, Rng, SessionResult};
-use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
+use arcade_ui::ratatui::layout::{Alignment, Rect};
 use arcade_ui::ratatui::style::{Modifier, Style};
 use arcade_ui::ratatui::text::{Line, Span};
-use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
+use arcade_ui::ratatui::widgets::Paragraph;
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
+use arcade_ui::widgets::{self, hint, stat_in, Chrome, Overlay, Ui};
 use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 const MAX_WRONG: usize = 6;
@@ -22,12 +23,46 @@ const MAX_WRONG: usize = 6;
 /// Embedded word bank. Kept short and ASCII for the v1 lineup; a Phase 9
 /// commit will swap this out for a curated 5000-word list.
 const WORDS: &[&str] = &[
-    "rust", "cargo", "tetris", "minesweeper", "snake", "arcade", "terminal",
-    "keyboard", "compiler", "lifetime", "borrow", "iterator", "closure",
-    "module", "trait", "struct", "enum", "macro", "panic", "thread",
-    "channel", "sigil", "binary", "static", "render", "buffer", "kitten",
-    "octopus", "voyage", "lantern", "cipher", "horizon", "trumpet",
-    "puzzle", "gravity", "shadow", "verdant", "echo", "gambit", "harbor",
+    "rust",
+    "cargo",
+    "tetris",
+    "minesweeper",
+    "snake",
+    "arcade",
+    "terminal",
+    "keyboard",
+    "compiler",
+    "lifetime",
+    "borrow",
+    "iterator",
+    "closure",
+    "module",
+    "trait",
+    "struct",
+    "enum",
+    "macro",
+    "panic",
+    "thread",
+    "channel",
+    "sigil",
+    "binary",
+    "static",
+    "render",
+    "buffer",
+    "kitten",
+    "octopus",
+    "voyage",
+    "lantern",
+    "cipher",
+    "horizon",
+    "trumpet",
+    "puzzle",
+    "gravity",
+    "shadow",
+    "verdant",
+    "echo",
+    "gambit",
+    "harbor",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,43 +137,98 @@ impl Hangman {
     }
 
     fn is_complete(&self) -> bool {
-        self.word.chars().all(|c| self.guessed.contains(&c.to_ascii_lowercase()))
+        self.word
+            .chars()
+            .all(|c| self.guessed.contains(&c.to_ascii_lowercase()))
     }
 
     fn restart(&mut self, rng: &mut Rng) {
         *self = Self::new(rng);
     }
 
-    /// Display string for the secret word — letter or underscore per char.
-    fn display(&self, reveal_all: bool) -> String {
-        let mut out = String::with_capacity(self.word.len() * 2);
-        let chars: Vec<char> = self.word.chars().collect();
-        for (i, c) in chars.iter().enumerate() {
-            let shown = if reveal_all || self.guessed.contains(&c.to_ascii_lowercase()) {
-                c.to_ascii_uppercase()
-            } else {
-                '_'
-            };
-            out.push(shown);
-            if i + 1 < chars.len() {
-                out.push(' ');
-            }
-        }
-        out
+    /// One slot per letter of the secret: the character to show, and
+    /// whether it is actually known (as opposed to a blank). The renderer
+    /// colours known and unknown slots differently.
+    fn word_slots(&self, reveal_all: bool) -> Vec<(char, bool)> {
+        self.word
+            .chars()
+            .map(|c| {
+                let known = reveal_all || self.guessed.contains(&c.to_ascii_lowercase());
+                (if known { c.to_ascii_uppercase() } else { '_' }, known)
+            })
+            .collect()
     }
 
-    fn gallows_lines(&self) -> Vec<&'static str> {
-        // Six steps; rendered as a static ASCII gallows.
-        const FRAMES: [[&str; 6]; 7] = [
-            ["       ", "       ", "       ", "       ", "       ", "═══════"],
-            ["   │   ", "   │   ", "   │   ", "   │   ", "   │   ", "═══│═══"],
-            ["   ┌───", "   │   ", "   │   ", "   │   ", "   │   ", "═══│═══"],
-            ["   ┌───", "   │  O", "   │   ", "   │   ", "   │   ", "═══│═══"],
-            ["   ┌───", "   │  O", "   │  │", "   │   ", "   │   ", "═══│═══"],
-            ["   ┌───", "   │  O", "   │ /│", "   │   ", "   │   ", "═══│═══"],
-            ["   ┌───", "   │  O", "   │ /│\\", "   │ / \\", "   │   ", "═══│═══"],
+    /// The gallows as a fixed 7×11 character grid: the scaffold is always
+    /// drawn, and one body part appears per wrong guess. Every row is
+    /// exactly [`GALLOWS_W`] cells wide so centred rendering stays aligned —
+    /// ragged rows are what made the old art look broken.
+    ///
+    /// Returns runs of `(text, is_body)` so the caller can paint the
+    /// scaffold and the figure in different colours.
+    fn gallows_rows(&self, ui: &Ui<'_>) -> Vec<Vec<(String, bool)>> {
+        let w = usize::from(GALLOWS_W);
+        let mut glyphs = vec![vec![' '; w]; usize::from(GALLOWS_H)];
+        let mut body = vec![vec![false; w]; usize::from(GALLOWS_H)];
+
+        let (beam_h, post, base, rope) = if ui.unicode() {
+            ('─', '│', '═', '│')
+        } else {
+            ('-', '|', '=', '|')
+        };
+        // Scaffold: upright at column 2, beam across the top, rope hanging
+        // from column 8, ground along the bottom row.
+        glyphs[0][2] = if ui.unicode() { '┌' } else { '+' };
+        for cell in glyphs[0].iter_mut().take(8).skip(3) {
+            *cell = beam_h;
+        }
+        glyphs[0][8] = if ui.unicode() { '┐' } else { '+' };
+        for row in glyphs.iter_mut().take(usize::from(GALLOWS_H) - 1).skip(1) {
+            row[2] = post;
+        }
+        glyphs[1][8] = rope;
+        let ground = usize::from(GALLOWS_H) - 1;
+        for cell in &mut glyphs[ground] {
+            *cell = base;
+        }
+        glyphs[ground][2] = if ui.unicode() { '╧' } else { '+' };
+
+        // Body parts, in the order they are lost.
+        let (head, torso, larm, rarm, lleg, rleg) = if ui.unicode() {
+            ('O', '│', '╱', '╲', '╱', '╲')
+        } else {
+            ('O', '|', '/', '\\', '/', '\\')
+        };
+        let parts = [
+            (1usize, 2usize, 8usize, head),
+            (2, 3, 8, torso),
+            (3, 3, 7, larm),
+            (4, 3, 9, rarm),
+            (5, 4, 7, lleg),
+            (6, 4, 9, rleg),
         ];
-        FRAMES[self.wrong.min(MAX_WRONG)].to_vec()
+        for (need, y, x, glyph) in parts {
+            if self.wrong >= need {
+                glyphs[y][x] = glyph;
+                body[y][x] = true;
+            }
+        }
+
+        // Collapse each row into runs of like-coloured characters.
+        glyphs
+            .iter()
+            .zip(body.iter())
+            .map(|(grow, brow)| {
+                let mut runs: Vec<(String, bool)> = Vec::new();
+                for (c, is_body) in grow.iter().zip(brow.iter()) {
+                    match runs.last_mut() {
+                        Some((text, flag)) if flag == is_body => text.push(*c),
+                        _ => runs.push((c.to_string(), *is_body)),
+                    }
+                }
+                runs
+            })
+            .collect()
     }
 }
 
@@ -181,116 +271,170 @@ impl Screen for Hangman {
     }
 
     fn render(&mut self, frame: &mut Frame<'_>, area: Rect, ctx: &mut RuntimeCtx<'_>) {
-        let theme = ctx.theme;
-        let tier = ctx.settings.color_override.resolve(ctx.capabilities.color);
+        let ui = Ui::new(ctx);
+        let stage_h = GALLOWS_H + 2 + 1 + 2 + 3;
+        if widgets::too_small(frame, area, &ui, 44, stage_h + 4) {
+            return;
+        }
 
-        let outer = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(theme.color(Token::Border, tier)))
-            .title(Line::from(vec![
-                Span::styled(
-                    " Hangman ",
-                    Style::default()
-                        .fg(theme.color(Token::Background, tier))
-                        .bg(theme.color(Token::Accent, tier))
-                        .add_modifier(Modifier::BOLD),
+        let lives = MAX_WRONG - self.wrong.min(MAX_WRONG);
+        let mut chrome = Chrome::new("Hangman")
+            .stats(vec![
+                stat_in(
+                    "lives",
+                    ui.pick("♥", "*")
+                        .repeat(lives.max(1))
+                        .chars()
+                        .take(lives)
+                        .collect::<String>(),
+                    if lives <= 2 {
+                        Token::Hazard
+                    } else {
+                        Token::Success
+                    },
                 ),
-                Span::raw(format!("  wrong {}/{}  seed {}", self.wrong, MAX_WRONG, self.seed)),
-            ]));
-        let inner = outer.inner(area);
-        frame.render_widget(outer, area);
-
-        let chunks = Layout::default()
-            .direction(LayoutDir::Vertical)
-            .constraints([
-                Constraint::Length(8),                  // gallows
-                Constraint::Length(3),                  // word
-                Constraint::Min(3),                     // alphabet
-                Constraint::Length(2),                  // hud
+                stat_in(
+                    "wrong",
+                    format!("{}/{}", self.wrong, MAX_WRONG),
+                    Token::Text,
+                ),
             ])
-            .split(inner);
+            .hints(vec![
+                hint("a-z", "guess"),
+                hint("enter", "new word"),
+                hint("q", "quit"),
+            ]);
+        chrome = match self.phase {
+            Phase::Playing => chrome,
+            Phase::Won => chrome.status("SAVED", Token::Success),
+            Phase::Lost => chrome.status("HANGED", Token::Hazard),
+        };
+        let content = chrome.render(frame, area, &ui);
+        let stage = widgets::center(content, content.width, stage_h);
 
         // Gallows.
-        let gallows: Vec<Line<'_>> = self
-            .gallows_lines()
+        let rows: Vec<Line<'_>> = self
+            .gallows_rows(&ui)
             .into_iter()
-            .map(|s| {
-                Line::from(Span::styled(
-                    s.to_string(),
-                    Style::default()
-                        .fg(theme.color(Token::Hazard, tier))
-                        .add_modifier(Modifier::BOLD),
-                ))
+            .map(|row| {
+                Line::from(
+                    row.into_iter()
+                        .map(|(text, body)| {
+                            Span::styled(
+                                text,
+                                if body {
+                                    ui.bold(Token::Hazard)
+                                } else {
+                                    ui.fg(Token::Border)
+                                },
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                )
             })
             .collect();
         frame.render_widget(
-            Paragraph::new(gallows).alignment(Alignment::Center),
-            chunks[0],
+            Paragraph::new(rows).alignment(Alignment::Center),
+            Rect {
+                height: GALLOWS_H,
+                ..stage
+            },
         );
 
-        // Word display.
+        // The word, as spaced letter slots.
         let reveal = self.phase != Phase::Playing;
-        let word_color = match self.phase {
-            Phase::Won => theme.color(Token::Success, tier),
-            Phase::Lost => theme.color(Token::Hazard, tier),
-            Phase::Playing => theme.color(Token::Text, tier),
-        };
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                self.display(reveal),
-                Style::default().fg(word_color).add_modifier(Modifier::BOLD),
-            )))
-            .alignment(Alignment::Center),
-            chunks[1],
-        );
-
-        // Alphabet — guessed letters dimmed/colored, others bright.
-        let alpha: Vec<Span<'_>> = ('a'..='z')
-            .map(|c| {
-                if self.guessed.contains(&c) {
-                    let in_word = self.word.contains(c);
-                    let color = if in_word {
-                        theme.color(Token::Success, tier)
-                    } else {
-                        theme.color(Token::Disabled, tier)
-                    };
-                    Span::styled(format!("{} ", c.to_ascii_uppercase()), Style::default().fg(color))
-                } else {
-                    Span::styled(
-                        format!("{} ", c.to_ascii_uppercase()),
-                        Style::default()
-                            .fg(theme.color(Token::Text, tier))
-                            .add_modifier(Modifier::BOLD),
-                    )
-                }
+        let letters: Vec<Span<'_>> = self
+            .word_slots(reveal)
+            .into_iter()
+            .map(|(c, known)| {
+                Span::styled(
+                    format!(" {c} "),
+                    Style::default()
+                        .fg(ui.color(match (known, self.phase) {
+                            (false, _) => Token::Disabled,
+                            (true, Phase::Lost) => Token::Hazard,
+                            (true, Phase::Won) => Token::Success,
+                            (true, Phase::Playing) => Token::Accent,
+                        }))
+                        .add_modifier(Modifier::BOLD),
+                )
             })
             .collect();
         frame.render_widget(
-            Paragraph::new(Line::from(alpha)).alignment(Alignment::Center),
-            chunks[2],
+            Paragraph::new(Line::from(letters)).alignment(Alignment::Center),
+            Rect {
+                y: stage.y + GALLOWS_H + 1,
+                height: 1,
+                ..stage
+            },
         );
 
-        let hud_text = match self.phase {
-            Phase::Playing => "[ type a-z to guess  ·  Esc/Q to quit ]".to_string(),
-            Phase::Won => "[ YOU WIN!  Enter/Space to play again  ·  Q to quit ]".to_string(),
-            Phase::Lost => format!(
-                "[ The word was '{}'  ·  Enter/Space new round  ·  Q quit ]",
-                self.word.to_uppercase()
-            ),
-        };
-        let hud_color = match self.phase {
-            Phase::Won => theme.color(Token::Success, tier),
-            Phase::Lost => theme.color(Token::Hazard, tier),
-            Phase::Playing => theme.color(Token::TextMuted, tier),
-        };
+        // Alphabet, split into two rows so it stays readable on narrow
+        // terminals and letters line up in a grid.
+        let alpha_rows: Vec<Line<'_>> = ["abcdefghijklm", "nopqrstuvwxyz"]
+            .iter()
+            .map(|row| {
+                Line::from(
+                    row.chars()
+                        .map(|c| {
+                            let (fg, bg) = if !self.guessed.contains(&c) {
+                                (Token::Text, Token::Surface)
+                            } else if self.word.contains(c) {
+                                (Token::Background, Token::Success)
+                            } else {
+                                (Token::Disabled, Token::Background)
+                            };
+                            Span::styled(
+                                format!(" {} ", c.to_ascii_uppercase()),
+                                Style::default()
+                                    .fg(ui.color(fg))
+                                    .bg(ui.color(bg))
+                                    .add_modifier(Modifier::BOLD),
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
         frame.render_widget(
-            Paragraph::new(hud_text)
-                .style(Style::default().fg(hud_color))
-                .alignment(Alignment::Center),
-            chunks[3],
+            Paragraph::new(alpha_rows).alignment(Alignment::Center),
+            Rect {
+                y: stage.y + GALLOWS_H + 3,
+                height: 2,
+                ..stage
+            },
         );
+
+        match self.phase {
+            Phase::Won => Overlay::new("Saved", Token::Success)
+                .line(self.word.to_uppercase(), ui.bold(Token::Accent))
+                .line(
+                    format!("Guessed with {lives} lives to spare"),
+                    ui.fg(Token::TextMuted),
+                )
+                .line("", ui.fg(Token::Text))
+                .line(
+                    "Enter for a new word  ·  Q to quit",
+                    ui.fg(Token::TextMuted),
+                )
+                .render(frame, content, &ui),
+            Phase::Lost => Overlay::new("Hanged", Token::Hazard)
+                .line("The word was", ui.fg(Token::TextMuted))
+                .line(self.word.to_uppercase(), ui.bold(Token::Accent))
+                .line("", ui.fg(Token::Text))
+                .line(
+                    "Enter for a new word  ·  Q to quit",
+                    ui.fg(Token::TextMuted),
+                )
+                .render(frame, content, &ui),
+            Phase::Playing => {}
+        }
     }
 }
+
+/// Gallows art size, in terminal cells.
+const GALLOWS_H: u16 = 7;
+const GALLOWS_W: u16 = 11;
 
 #[cfg(test)]
 mod tests {
@@ -350,16 +494,26 @@ mod tests {
         assert_eq!(h.phase, Phase::Won);
     }
 
+    fn slots(h: &Hangman, reveal: bool) -> String {
+        h.word_slots(reveal).iter().map(|(c, _)| *c).collect()
+    }
+
     #[test]
-    fn display_hides_unguessed_letters() {
+    fn word_slots_hide_unguessed_letters() {
         let mut rng = Rng::from_seed(1);
         let mut h = Hangman::new(&mut rng);
         h.word = "rust".to_string();
-        let s = h.display(false);
-        assert_eq!(s, "_ _ _ _");
+        assert_eq!(slots(&h, false), "____");
         h.guess('r');
-        assert_eq!(h.display(false), "R _ _ _");
-        let revealed = h.display(true);
-        assert_eq!(revealed, "R U S T");
+        assert_eq!(slots(&h, false), "R___");
+        assert_eq!(slots(&h, true), "RUST");
+        // The known flag drives the colouring, so it must track the guess.
+        assert_eq!(
+            h.word_slots(false)
+                .iter()
+                .map(|(_, k)| *k)
+                .collect::<Vec<_>>(),
+            vec![true, false, false, false]
+        );
     }
 }

@@ -13,14 +13,12 @@ use std::num::NonZeroU32;
 
 use arcade_core::score::HighScore;
 use arcade_core::{Action, AppEvent, KeyCode, SessionResult};
-use arcade_ui::glyph::common as g;
 use arcade_ui::glyph::Glyph;
-use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
-use arcade_ui::ratatui::style::{Color, Modifier, Style};
-use arcade_ui::ratatui::text::{Line, Span};
-use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
+use arcade_ui::ratatui::layout::Rect;
+use arcade_ui::ratatui::style::Style;
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
+use arcade_ui::widgets::{self, hint, stat, Board, Chrome, Face, Overlay, Ui};
 use arcade_ui::{RuntimeCtx, Screen, ScreenOutcome};
 
 const BOARD_W: u16 = 32;
@@ -30,6 +28,10 @@ const TICK_HZ: u32 = 12;
 const HEAD_GLYPH: Glyph = Glyph::new("◉", "@");
 const BODY_GLYPH: Glyph = Glyph::new("●", "o");
 const FOOD_GLYPH: Glyph = Glyph::new("◆", "*");
+
+/// Terminal cells are about twice as tall as they are wide, so each board
+/// cell spans two columns to keep the play field visually square.
+const CELL_W: u16 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Dir {
@@ -150,7 +152,10 @@ impl Snake {
         let collide = if about_to_eat {
             self.body.iter().any(|s| *s == next)
         } else {
-            self.body.iter().take(self.body.len().saturating_sub(1)).any(|s| *s == next)
+            self.body
+                .iter()
+                .take(self.body.len().saturating_sub(1))
+                .any(|s| *s == next)
         };
         if collide {
             self.phase = Phase::Dead;
@@ -204,11 +209,7 @@ impl Screen for Snake {
         ScreenOutcome::Continue
     }
 
-    fn update(
-        &mut self,
-        _tick: arcade_core::Tick,
-        ctx: &mut RuntimeCtx<'_>,
-    ) -> ScreenOutcome {
+    fn update(&mut self, _tick: arcade_core::Tick, ctx: &mut RuntimeCtx<'_>) -> ScreenOutcome {
         let was_alive = self.phase == Phase::Playing;
         self.advance(ctx.rng);
         if was_alive && self.phase == Phase::Dead {
@@ -218,108 +219,79 @@ impl Screen for Snake {
     }
 
     fn render(&mut self, frame: &mut Frame<'_>, area: Rect, ctx: &mut RuntimeCtx<'_>) {
-        let theme = ctx.theme;
-        let tier = ctx.settings.color_override.resolve(ctx.capabilities.color);
-        let mode = ctx.settings.glyphs;
+        let ui = Ui::new(ctx);
+        let board = Board::new(BOARD_W, BOARD_H, CELL_W);
+        if widgets::too_small(frame, area, &ui, board.width() + 4, board.height() + 5) {
+            return;
+        }
 
-        // Outer frame.
-        let outer = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(theme.color(Token::Border, tier)))
-            .title(Line::from(vec![
-                Span::styled(
-                    " Snake ",
-                    Style::default()
-                        .fg(theme.color(Token::Background, tier))
-                        .bg(theme.color(Token::Accent, tier))
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(format!("  score {}  seed {}", self.score, self.seed)),
-            ]));
-        let inner = outer.inner(area);
-        frame.render_widget(outer, area);
+        let mut chrome = Chrome::new("Snake")
+            .stats(vec![
+                stat("score", self.score),
+                stat("length", self.body.len()),
+                stat("seed", self.seed),
+            ])
+            .hints(vec![
+                hint(ui.pick("←↓↑→", "wasd"), "move"),
+                hint("p", "pause"),
+                hint("r", "restart"),
+                hint("q", "quit"),
+            ]);
+        chrome = match self.phase {
+            Phase::Playing => chrome,
+            Phase::Paused => chrome.status("PAUSED", Token::Warning),
+            Phase::Dead => chrome.status("GAME OVER", Token::Hazard),
+        };
+        let content = chrome.render(frame, area, &ui);
 
-        let chunks = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Min(BOARD_H + 2), Constraint::Length(2)])
-            .split(inner);
-        let board_area = chunks[0];
-        let hud_area = chunks[1];
-
-        // Build the board as a stack of styled lines.
-        let bw = usize::from(BOARD_W);
-        let bh = usize::from(BOARD_H);
-        let mut grid: Vec<Vec<Span<'_>>> = (0..bh)
-            .map(|_| {
-                (0..bw)
-                    .map(|_| {
-                        Span::styled(
-                            g::EMPTY.pick(mode),
-                            Style::default().bg(theme.color(Token::Surface, tier)),
-                        )
-                    })
-                    .collect()
-            })
-            .collect();
-
-        // Food.
-        if let (Ok(fx), Ok(fy)) = (usize::try_from(self.food.x), usize::try_from(self.food.y)) {
-            if fy < bh && fx < bw {
-                grid[fy][fx] = Span::styled(
-                    FOOD_GLYPH.pick(mode),
-                    Style::default()
-                        .fg(theme.color(Token::Hazard, tier))
-                        .bg(theme.color(Token::Surface, tier))
-                        .add_modifier(Modifier::BOLD),
+        let rect = widgets::center(content, board.width(), board.height());
+        let surface = ui.color(Token::Surface);
+        board.render(frame, rect, &ui, "", |x, y| {
+            let p = Point {
+                x: x as i16,
+                y: y as i16,
+            };
+            if p == self.food {
+                return Face::new(
+                    FOOD_GLYPH.pick(ui.glyphs),
+                    Style::default().fg(ui.color(Token::Hazard)).bg(surface),
                 );
             }
-        }
-
-        // Body — head highlighted with Accent, rest with Success.
-        for (i, seg) in self.body.iter().enumerate() {
-            if let (Ok(sx), Ok(sy)) = (usize::try_from(seg.x), usize::try_from(seg.y)) {
-                if sy < bh && sx < bw {
-                    let (fg, glyph) = if i == 0 {
-                        (theme.color(Token::Accent, tier), HEAD_GLYPH)
-                    } else {
-                        (theme.color(Token::Success, tier), BODY_GLYPH)
-                    };
-                    grid[sy][sx] = Span::styled(
-                        glyph.pick(mode),
-                        Style::default()
-                            .fg(fg)
-                            .bg(theme.color(Token::Surface, tier))
-                            .add_modifier(Modifier::BOLD),
-                    );
+            match self.body.iter().position(|s| *s == p) {
+                Some(0) => Face::new(
+                    HEAD_GLYPH.pick(ui.glyphs),
+                    ui.bold(Token::Accent).bg(surface),
+                ),
+                Some(_) => Face::new(
+                    BODY_GLYPH.pick(ui.glyphs),
+                    ui.fg(Token::Success).bg(surface),
+                ),
+                // A faint dot grid gives the board texture and makes the
+                // snake's speed legible without competing for attention.
+                None if (x + y) % 2 == 0 => {
+                    Face::new(ui.pick("·", " "), ui.fg(Token::Disabled).bg(surface))
                 }
+                None => Face::blank(surface),
             }
+        });
+
+        match self.phase {
+            Phase::Paused => Overlay::new("Paused", Token::Warning)
+                .line("The board is frozen.", ui.fg(Token::Text))
+                .line("", ui.fg(Token::Text))
+                .line("P to resume  ·  Q to quit", ui.fg(Token::TextMuted))
+                .render(frame, content, &ui),
+            Phase::Dead => Overlay::new("Game Over", Token::Hazard)
+                .line(format!("You scored {}", self.score), ui.bold(Token::Accent))
+                .line(
+                    format!("on a snake {} segments long", self.body.len()),
+                    ui.fg(Token::TextMuted),
+                )
+                .line("", ui.fg(Token::Text))
+                .line("R to play again  ·  Q to quit", ui.fg(Token::TextMuted))
+                .render(frame, content, &ui),
+            Phase::Playing => {}
         }
-
-        let lines: Vec<Line<'_>> = grid.into_iter().map(Line::from).collect();
-        let board = Paragraph::new(lines).alignment(Alignment::Center);
-        frame.render_widget(board, board_area);
-
-        // HUD line below the board.
-        let hud_text = match self.phase {
-            Phase::Playing => "[ arrows / WASD / hjkl move  ·  P pause  ·  Q quit ]".to_string(),
-            Phase::Paused => "[ PAUSED — press P to resume ]".to_string(),
-            Phase::Dead => format!(
-                "[ GAME OVER — score {}  ·  R restart  ·  Q quit ]",
-                self.score
-            ),
-        };
-        let hud_color = match self.phase {
-            Phase::Playing => theme.color(Token::TextMuted, tier),
-            Phase::Paused => theme.color(Token::Warning, tier),
-            Phase::Dead => theme.color(Token::Hazard, tier),
-        };
-        let hud = Paragraph::new(hud_text)
-            .style(Style::default().fg(hud_color))
-            .alignment(Alignment::Center);
-        frame.render_widget(hud, hud_area);
-
-        // Suppress unused-warning when Color isn't otherwise referenced.
-        let _ = Color::Reset;
     }
 }
 
@@ -423,7 +395,10 @@ mod tests {
         let mut s = Snake::new(&mut rng);
         // Force food directly in front of the head.
         let head = *s.body.front().unwrap();
-        s.food = Point { x: head.x + 1, y: head.y };
+        s.food = Point {
+            x: head.x + 1,
+            y: head.y,
+        };
         let len_before = s.body.len();
         s.advance(&mut rng);
         assert_eq!(s.body.len(), len_before + 1);
@@ -441,7 +416,10 @@ mod tests {
         // Replace the body so the head is at the right edge.
         s.body.clear();
         for i in 0..4 {
-            s.body.push_back(Point { x: head.x - i, y: head.y });
+            s.body.push_back(Point {
+                x: head.x - i,
+                y: head.y,
+            });
         }
         s.dir = Dir::Right;
         s.advance(&mut rng);

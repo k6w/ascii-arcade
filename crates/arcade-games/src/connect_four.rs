@@ -10,12 +10,13 @@
 use std::num::NonZeroU32;
 
 use arcade_core::{Action, AppEvent, KeyCode, Rng, SessionResult, Tick};
-use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
+use arcade_ui::ratatui::layout::{Alignment, Rect};
 use arcade_ui::ratatui::style::{Modifier, Style};
 use arcade_ui::ratatui::text::{Line, Span};
-use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
+use arcade_ui::ratatui::widgets::Paragraph;
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
+use arcade_ui::widgets::{self, hint, stat_in, Board, Chrome, Face, Overlay, Ui};
 use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 const COLS: usize = 7;
@@ -251,9 +252,7 @@ impl Screen for ConnectFour {
                 self.record_if_due(ctx);
                 ScreenOutcome::Pop
             }
-            KeyCode::Char('r' | 'R')
-                if matches!(self.phase, Phase::Won(_) | Phase::Draw) =>
-            {
+            KeyCode::Char('r' | 'R') if matches!(self.phase, Phase::Won(_) | Phase::Draw) => {
                 self.restart(ctx.rng);
                 ScreenOutcome::Continue
             }
@@ -272,119 +271,143 @@ impl Screen for ConnectFour {
     }
 
     fn render(&mut self, frame: &mut Frame<'_>, area: Rect, ctx: &mut RuntimeCtx<'_>) {
-        let theme = ctx.theme;
-        let tier = ctx.settings.color_override.resolve(ctx.capabilities.color);
+        let ui = Ui::new(ctx);
+        let board = Board::new(COLS as u16, ROWS as u16, CELL_W).cell_h(2);
+        let stage_h = board.height() + 2;
+        if widgets::too_small(frame, area, &ui, board.width() + 2, stage_h + 4) {
+            return;
+        }
 
-        let outer = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(theme.color(Token::Border, tier)))
-            .title(Line::from(vec![
-                Span::styled(
-                    " Connect Four ",
+        let mut chrome = Chrome::new("Connect Four")
+            .stats(vec![
+                stat_in("you", ui.pick("●  red", "X  red"), Token::Slot1),
+                stat_in("cpu", ui.pick("●  yellow", "O  yellow"), Token::Slot3),
+            ])
+            .hints(vec![
+                hint(ui.pick("←→", "a/d"), "choose column"),
+                hint("enter", "drop"),
+                hint("r", "restart"),
+                hint("q", "quit"),
+            ]);
+        chrome = match self.phase {
+            Phase::PlayerTurn => chrome.status("YOUR TURN", Token::Accent),
+            Phase::CpuThinking => chrome.status("CPU THINKING", Token::TextMuted),
+            Phase::Won(Disc::Red) => chrome.status("YOU WIN", Token::Success),
+            Phase::Won(Disc::Yellow) => chrome.status("CPU WINS", Token::Hazard),
+            Phase::Won(Disc::Empty) | Phase::Draw => chrome.status("DRAW", Token::Warning),
+        };
+        let content = chrome.render(frame, area, &ui);
+
+        let stage = widgets::center(content, board.width(), stage_h);
+        // A marker above the well shows which column the disc will fall
+        // into — the one thing the old flat grid never made obvious.
+        let mut arrow: Vec<Span<'_>> = Vec::with_capacity(COLS);
+        for c in 0..COLS {
+            let active = c == self.cursor && self.phase == Phase::PlayerTurn;
+            arrow.push(Span::styled(
+                widgets::pad_center(if active { ui.pick("▼▼", "vv") } else { "" }, CELL_W),
+                ui.bold(Token::Slot1),
+            ));
+        }
+        frame.render_widget(
+            Paragraph::new(Line::from(arrow)).alignment(Alignment::Center),
+            Rect {
+                y: stage.y,
+                height: 1,
+                ..stage
+            },
+        );
+
+        let board_area = Rect {
+            y: stage.y + 1,
+            height: board.height(),
+            ..stage
+        };
+        let surface = ui.color(Token::Surface);
+        // Lowest empty row in the selected column, i.e. where a drop lands.
+        let landing = (0..ROWS)
+            .rev()
+            .find(|r| self.grid[*r][self.cursor] == Disc::Empty);
+        board.render(frame, board_area, &ui, "", |c, r| {
+            let (c, r) = (c as usize, r as usize);
+            let targeted = c == self.cursor && self.phase == Phase::PlayerTurn;
+            let bg = if targeted {
+                ui.color(Token::Background)
+            } else {
+                surface
+            };
+            match self.grid[r][c] {
+                // A ghost disc in the landing slot answers "where does this
+                // actually go?" before the player commits.
+                Disc::Empty if targeted && landing == Some(r) => Face::new(
+                    ui.pick("◍◍", "()"),
+                    Style::default().fg(ui.color(Token::Slot1)).bg(bg),
+                ),
+                Disc::Empty => Face::new(
+                    ui.pick("·", "."),
+                    Style::default().fg(ui.color(Token::Disabled)).bg(bg),
+                ),
+                Disc::Red => Face::new(
+                    ui.pick("●●", "XX"),
                     Style::default()
-                        .fg(theme.color(Token::Background, tier))
-                        .bg(theme.color(Token::Accent, tier))
+                        .fg(ui.color(Token::Slot1))
+                        .bg(bg)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::raw(format!(
-                    "  you=red  cpu=yellow  seed {}",
-                    self.seed
-                )),
-            ]));
-        let inner = outer.inner(area);
-        frame.render_widget(outer, area);
-
-        let chunks = Layout::default()
-            .direction(LayoutDir::Vertical)
-            .constraints([
-                Constraint::Length(1),                  // cursor row
-                Constraint::Length(ROWS as u16 + 1),    // board
-                Constraint::Length(2),                  // hud
-            ])
-            .split(inner);
-
-        // Cursor row.
-        let mut cursor_spans: Vec<Span<'_>> = Vec::with_capacity(COLS * 2);
-        for c in 0..COLS {
-            let is_cursor = c == self.cursor && self.phase == Phase::PlayerTurn;
-            let glyph = if is_cursor { " ▼ " } else { "   " };
-            cursor_spans.push(Span::styled(
-                glyph.to_string(),
-                Style::default()
-                    .fg(theme.color(Token::Slot1, tier))
-                    .add_modifier(Modifier::BOLD),
-            ));
-        }
-        frame.render_widget(
-            Paragraph::new(Line::from(cursor_spans)).alignment(Alignment::Center),
-            chunks[0],
-        );
-
-        // Board grid.
-        let mut lines: Vec<Line<'_>> = Vec::with_capacity(ROWS + 1);
-        for r in 0..ROWS {
-            let mut spans: Vec<Span<'_>> = Vec::with_capacity(COLS);
-            for c in 0..COLS {
-                let (label, token) = match self.grid[r][c] {
-                    Disc::Empty => (" · ", Token::TextMuted),
-                    Disc::Red => (" ● ", Token::Slot1),
-                    Disc::Yellow => (" ● ", Token::Slot3),
-                };
-                spans.push(Span::styled(
-                    label.to_string(),
+                Disc::Yellow => Face::new(
+                    ui.pick("●●", "OO"),
                     Style::default()
-                        .fg(theme.color(token, tier))
-                        .bg(theme.color(Token::Surface, tier))
+                        .fg(ui.color(Token::Slot3))
+                        .bg(bg)
                         .add_modifier(Modifier::BOLD),
-                ));
+                ),
             }
-            lines.push(Line::from(spans));
-        }
-        // Footer line of column numbers.
-        let mut footer: Vec<Span<'_>> = Vec::with_capacity(COLS);
-        for c in 0..COLS {
-            footer.push(Span::styled(
-                format!(" {} ", c + 1),
-                Style::default().fg(theme.color(Token::TextMuted, tier)),
-            ));
-        }
-        lines.push(Line::from(footer));
+        });
+
+        let labels: Vec<Span<'_>> = (1..=COLS)
+            .map(|c| {
+                Span::styled(
+                    widgets::pad_center(&c.to_string(), CELL_W),
+                    ui.fg(if c - 1 == self.cursor {
+                        Token::Accent
+                    } else {
+                        Token::Disabled
+                    }),
+                )
+            })
+            .collect();
         frame.render_widget(
-            Paragraph::new(lines).alignment(Alignment::Center),
-            chunks[1],
+            Paragraph::new(Line::from(labels)).alignment(Alignment::Center),
+            Rect {
+                x: stage.x + 1,
+                y: stage.y + stage_h - 1,
+                width: stage.width - 2,
+                height: 1,
+            },
         );
 
-        let (hud_text, hud_color) = match self.phase {
-            Phase::PlayerTurn => (
-                "[ ←/→ to move  ·  Enter / Space to drop  ·  Q quit ]".to_string(),
-                theme.color(Token::Text, tier),
-            ),
-            Phase::CpuThinking => (
-                "[ CPU is thinking… ]".to_string(),
-                theme.color(Token::TextMuted, tier),
-            ),
-            Phase::Won(Disc::Red) => (
-                "[ YOU WIN!  ·  R restart  ·  Q quit ]".to_string(),
-                theme.color(Token::Success, tier),
-            ),
-            Phase::Won(Disc::Yellow) => (
-                "[ CPU WINS!  ·  R restart  ·  Q quit ]".to_string(),
-                theme.color(Token::Hazard, tier),
-            ),
-            Phase::Won(Disc::Empty) => (String::new(), theme.color(Token::Text, tier)),
-            Phase::Draw => (
-                "[ DRAW — board full  ·  R restart  ·  Q quit ]".to_string(),
-                theme.color(Token::Warning, tier),
-            ),
+        let over = match self.phase {
+            Phase::Won(Disc::Red) => Some(("You Win", Token::Success, "Four in a row.")),
+            Phase::Won(Disc::Yellow) => {
+                Some(("CPU Wins", Token::Hazard, "The CPU connected four."))
+            }
+            Phase::Won(Disc::Empty) | Phase::Draw => {
+                Some(("Draw", Token::Warning, "The board filled up."))
+            }
+            _ => None,
         };
-        frame.render_widget(
-            Paragraph::new(hud_text)
-                .style(Style::default().fg(hud_color))
-                .alignment(Alignment::Center),
-            chunks[2],
-        );
+        if let Some((title, token, body)) = over {
+            Overlay::new(title, token)
+                .line(body, ui.fg(Token::Text))
+                .line("", ui.fg(Token::Text))
+                .line("R to play again  ·  Q to quit", ui.fg(Token::TextMuted))
+                .render(frame, content, &ui);
+        }
     }
 }
+
+/// Four columns by two rows per slot — round discs, not slivers.
+const CELL_W: u16 = 4;
 
 #[cfg(test)]
 #[allow(clippy::needless_range_loop)] // Indexing is clearer than iter_mut for fixed grid layouts

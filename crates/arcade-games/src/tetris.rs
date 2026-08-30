@@ -12,16 +12,21 @@
 use std::num::NonZeroU32;
 
 use arcade_core::{Action, AppEvent, KeyCode, Rng, SessionResult, Tick};
-use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
-use arcade_ui::ratatui::style::{Modifier, Style};
+use arcade_ui::ratatui::layout::{Alignment, Rect};
+use arcade_ui::ratatui::style::Style;
 use arcade_ui::ratatui::text::{Line, Span};
-use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
+use arcade_ui::ratatui::widgets::Paragraph;
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
+use arcade_ui::widgets::{self, hint, panel, stat, Board, Chrome, Face, Overlay, Ui};
 use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 const W: usize = 10;
 const H: usize = 20;
+/// Two columns per playfield cell, so blocks read as squares.
+const CELL_W: u16 = 2;
+/// Width of the next-piece / scoring column beside the well.
+const SIDE_W: u16 = 18;
 
 /// Tetromino shape kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -36,7 +41,15 @@ enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 7] = [Kind::I, Kind::O, Kind::T, Kind::S, Kind::Z, Kind::J, Kind::L];
+    const ALL: [Kind; 7] = [
+        Kind::I,
+        Kind::O,
+        Kind::T,
+        Kind::S,
+        Kind::Z,
+        Kind::J,
+        Kind::L,
+    ];
 
     fn token(self) -> Token {
         match self {
@@ -141,7 +154,12 @@ impl Tetris {
             grid: vec![vec![None; W]; H],
             bag: Vec::new(),
             next: Kind::I,
-            current: Piece { kind: Kind::I, rot: 0, x: 0, y: 0 },
+            current: Piece {
+                kind: Kind::I,
+                rot: 0,
+                x: 0,
+                y: 0,
+            },
             phase: Phase::Playing,
             score: 0,
             lines: 0,
@@ -229,8 +247,12 @@ impl Tetris {
 
     fn clear_full_lines(&mut self) -> u32 {
         let mut cleared = 0;
-        let mut new_grid: Vec<Vec<Option<Kind>>> =
-            self.grid.iter().filter(|row| row.iter().any(Option::is_none)).cloned().collect();
+        let mut new_grid: Vec<Vec<Option<Kind>>> = self
+            .grid
+            .iter()
+            .filter(|row| row.iter().any(Option::is_none))
+            .cloned()
+            .collect();
         cleared += (self.grid.len() - new_grid.len()) as u32;
         while new_grid.len() < H {
             new_grid.insert(0, vec![None; W]);
@@ -277,7 +299,12 @@ impl Tetris {
 }
 
 fn spawn_piece(kind: Kind) -> Piece {
-    Piece { kind, rot: 0, x: 3, y: 0 }
+    Piece {
+        kind,
+        rot: 0,
+        x: 3,
+        y: 0,
+    }
 }
 
 fn score_for_lines(n: u32, level: u32) -> u64 {
@@ -383,104 +410,187 @@ impl Screen for Tetris {
     }
 
     fn render(&mut self, frame: &mut Frame<'_>, area: Rect, ctx: &mut RuntimeCtx<'_>) {
-        let theme = ctx.theme;
-        let tier = ctx.settings.color_override.resolve(ctx.capabilities.color);
+        let ui = Ui::new(ctx);
+        let well = Board::new(W as u16, H as u16, CELL_W);
+        let total_w = well.width() + 1 + SIDE_W;
+        if widgets::too_small(frame, area, &ui, total_w + 2, well.height() + 4) {
+            return;
+        }
 
-        let outer = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(theme.color(Token::Border, tier)))
-            .title(Line::from(vec![
-                Span::styled(
-                    " Tetris ",
-                    Style::default()
-                        .fg(theme.color(Token::Background, tier))
-                        .bg(theme.color(Token::Accent, tier))
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(format!(
-                    "  score {}  lines {}  level {}  seed {}",
-                    self.score, self.lines, self.level, self.seed
-                )),
-            ]));
-        let inner = outer.inner(area);
-        frame.render_widget(outer, area);
+        let mut chrome = Chrome::new("Tetris")
+            .stats(vec![
+                stat("score", self.score),
+                stat("lines", self.lines),
+                stat("level", self.level),
+            ])
+            .hints(vec![
+                hint(ui.pick("←→", "a/d"), "move"),
+                hint(ui.pick("↓", "s"), "soft drop"),
+                hint("space", "hard drop"),
+                hint("x/z", "rotate"),
+                hint("p", "pause"),
+                hint("q", "quit"),
+            ]);
+        chrome = match self.phase {
+            Phase::Playing => chrome,
+            Phase::Paused => chrome.status("PAUSED", Token::Warning),
+            Phase::Dead => chrome.status("GAME OVER", Token::Hazard),
+        };
+        let content = chrome.render(frame, area, &ui);
 
-        let cols = Layout::default()
-            .direction(LayoutDir::Horizontal)
-            .constraints([Constraint::Length((W as u16) * 2 + 4), Constraint::Min(20)])
-            .split(inner);
-        let board_area = cols[0];
-        let side_area = cols[1];
+        let stage = widgets::center(content, total_w, well.height());
+        let well_area = Rect {
+            width: well.width(),
+            ..stage
+        };
+        let side_area = Rect {
+            x: stage.x + well.width() + 1,
+            width: SIDE_W,
+            ..stage
+        };
 
-        // Compose the playfield with the active piece overlaid.
-        let mut overlay: Vec<Vec<Option<Kind>>> = self.grid.clone();
-        if self.phase == Phase::Playing {
+        // Compose the playfield: locked cells, then the ghost, then the
+        // live piece on top.
+        let mut cells: Vec<Vec<Option<(Kind, bool)>>> = self
+            .grid
+            .iter()
+            .map(|r| r.iter().map(|c| c.map(|k| (k, false))).collect())
+            .collect();
+        if self.phase != Phase::Dead {
+            for (cx, cy) in self.ghost().cells() {
+                if (0..H as i32).contains(&cy) && (0..W as i32).contains(&cx) {
+                    cells[cy as usize][cx as usize].get_or_insert((self.current.kind, true));
+                }
+            }
             for (cx, cy) in self.current.cells() {
-                if cy >= 0 && cy < H as i32 && cx >= 0 && cx < W as i32 {
-                    overlay[cy as usize][cx as usize] = Some(self.current.kind);
+                if (0..H as i32).contains(&cy) && (0..W as i32).contains(&cx) {
+                    cells[cy as usize][cx as usize] = Some((self.current.kind, false));
                 }
             }
         }
 
-        let mut lines: Vec<Line<'_>> = Vec::with_capacity(H);
-        for row in &overlay {
-            let mut spans: Vec<Span<'_>> = Vec::with_capacity(W);
-            for cell in row {
-                let (label, token) = match cell {
-                    None => ("· ", Token::Surface),
-                    Some(k) => ("██", k.token()),
-                };
-                let style = Style::default()
-                    .fg(theme.color(token, tier))
-                    .bg(theme.color(Token::Background, tier))
-                    .add_modifier(Modifier::BOLD);
-                spans.push(Span::styled(label.to_string(), style));
+        let surface = ui.color(Token::Surface);
+        well.render(frame, well_area, &ui, "", |x, y| {
+            match cells[y as usize][x as usize] {
+                Some((kind, false)) => Face::new(
+                    ui.pick("██", "[]"),
+                    Style::default().fg(ui.color(kind.token())).bg(surface),
+                ),
+                // The ghost shows where a hard drop lands — the single
+                // biggest readability win in a terminal Tetris.
+                Some((kind, true)) => Face::new(
+                    ui.pick("▒▒", "::"),
+                    Style::default().fg(ui.color(kind.token())).bg(surface),
+                ),
+                None => Face::new(
+                    ui.pick("· ", ". "),
+                    Style::default().fg(ui.color(Token::Disabled)).bg(surface),
+                ),
+            }
+        });
+
+        self.render_side(frame, side_area, &ui);
+
+        match self.phase {
+            Phase::Paused => Overlay::new("Paused", Token::Warning)
+                .line("P to resume  ·  Q to quit", ui.fg(Token::TextMuted))
+                .render(frame, content, &ui),
+            Phase::Dead => Overlay::new("Game Over", Token::Hazard)
+                .line(format!("{} points", self.score), ui.bold(Token::Accent))
+                .line(
+                    format!("{} lines cleared, reached level {}", self.lines, self.level),
+                    ui.fg(Token::TextMuted),
+                )
+                .line("", ui.fg(Token::Text))
+                .line("R to play again  ·  Q to quit", ui.fg(Token::TextMuted))
+                .render(frame, content, &ui),
+            Phase::Playing => {}
+        }
+    }
+}
+
+impl Tetris {
+    /// Where the current piece would land on a hard drop.
+    fn ghost(&self) -> Piece {
+        let mut p = self.current;
+        while {
+            let mut next = p;
+            next.y += 1;
+            !self.collides(&next)
+        } {
+            p.y += 1;
+        }
+        p
+    }
+
+    /// Side column: next-piece preview and the scoring table.
+    fn render_side(&self, frame: &mut Frame<'_>, area: Rect, ui: &Ui<'_>) {
+        let next_h = 6;
+        let next_area = Rect {
+            height: next_h.min(area.height),
+            ..area
+        };
+        let block = panel(ui, "next");
+        let inner = block.inner(next_area);
+        frame.render_widget(block, next_area);
+
+        let shape = self.next.shapes()[0];
+        let mut lines: Vec<Line<'_>> = Vec::with_capacity(4);
+        for r in 0..4i8 {
+            let mut spans = Vec::with_capacity(4);
+            for c in 0..4i8 {
+                let on = shape.iter().any(|&(x, y)| x == c && y == r);
+                spans.push(if on {
+                    Span::styled(
+                        ui.pick("██", "[]"),
+                        Style::default().fg(ui.color(self.next.token())),
+                    )
+                } else {
+                    Span::raw("  ")
+                });
             }
             lines.push(Line::from(spans));
         }
-        let board = Paragraph::new(lines).alignment(Alignment::Center);
-        frame.render_widget(board, board_area);
+        frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), inner);
 
-        // Side panel: next piece preview + HUD.
-        let mut side_lines: Vec<Line<'_>> = Vec::new();
-        side_lines.push(Line::raw(""));
-        side_lines.push(Line::from(Span::styled(
-            "  Next:",
-            Style::default()
-                .fg(theme.color(Token::Accent, tier))
-                .add_modifier(Modifier::BOLD),
-        )));
-        side_lines.push(Line::raw(""));
-        // Render the next piece in a 4×4 inset.
-        let next_cells: Vec<(i8, i8)> = self.next.shapes()[0].to_vec();
-        for r in 0..4 {
-            let mut spans: Vec<Span<'_>> = Vec::with_capacity(8);
-            spans.push(Span::raw("  "));
-            for c in 0..4 {
-                let on = next_cells.iter().any(|&(x, y)| x == c && y == r);
-                let label = if on { "██" } else { "  " };
-                let token = if on { self.next.token() } else { Token::Surface };
-                let style = Style::default()
-                    .fg(theme.color(token, tier))
-                    .add_modifier(Modifier::BOLD);
-                spans.push(Span::styled(label.to_string(), style));
-            }
-            side_lines.push(Line::from(spans));
+        if area.height <= next_h + 2 {
+            return;
         }
-        side_lines.push(Line::raw(""));
-        let hint = match self.phase {
-            Phase::Playing => "  ←/→ move\n  ↓ soft drop\n  Space hard drop\n  X / Z rotate\n  P pause\n  Q quit",
-            Phase::Paused => "  PAUSED\n  P resumes",
-            Phase::Dead => "  GAME OVER\n  R restart\n  Q quit",
+        let table_area = Rect {
+            y: area.y + next_h,
+            height: area.height - next_h,
+            ..area
         };
-        for l in hint.lines() {
-            side_lines.push(Line::from(Span::styled(
-                l.to_string(),
-                Style::default().fg(theme.color(Token::TextMuted, tier)),
-            )));
-        }
-        let side = Paragraph::new(side_lines).alignment(Alignment::Left);
-        frame.render_widget(side, side_area);
+        let block = panel(ui, "scoring");
+        let inner = block.inner(table_area);
+        frame.render_widget(block, table_area);
+        let rows = [
+            ("single", 100u32),
+            ("double", 300),
+            ("triple", 500),
+            ("TETRIS", 800),
+        ];
+        let lines: Vec<Line<'_>> = rows
+            .iter()
+            .map(|(name, base)| {
+                let hot = *base == 800;
+                Line::from(vec![
+                    Span::styled(
+                        format!(" {name:<7}"),
+                        if hot {
+                            ui.bold(Token::Accent)
+                        } else {
+                            ui.fg(Token::TextMuted)
+                        },
+                    ),
+                    Span::styled(
+                        format!("{:>5}", base * self.level),
+                        ui.fg(if hot { Token::Accent } else { Token::Text }),
+                    ),
+                ])
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), inner);
     }
 }
 

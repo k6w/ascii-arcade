@@ -12,12 +12,13 @@
 use std::num::NonZeroU32;
 
 use arcade_core::{AppEvent, KeyCode, Rng, SessionResult};
-use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
+use arcade_ui::ratatui::layout::Rect;
 use arcade_ui::ratatui::style::{Modifier, Style};
 use arcade_ui::ratatui::text::{Line, Span};
-use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
+use arcade_ui::ratatui::widgets::Paragraph;
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
+use arcade_ui::widgets::{self, hint, panel, stat, Chrome, Overlay, Ui};
 use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 const PEGS: usize = 4;
@@ -240,148 +241,187 @@ impl Screen for Mastermind {
     }
 
     fn render(&mut self, frame: &mut Frame<'_>, area: Rect, ctx: &mut RuntimeCtx<'_>) {
-        let theme = ctx.theme;
-        let tier = ctx.settings.color_override.resolve(ctx.capabilities.color);
+        let ui = Ui::new(ctx);
+        let stage_w = SHEET_W + 1 + LEGEND_W;
+        let stage_h = MAX_GUESSES as u16 + 2;
+        if widgets::too_small(frame, area, &ui, stage_w + 2, stage_h + 4) {
+            return;
+        }
 
-        let outer = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(theme.color(Token::Border, tier)))
-            .title(Line::from(vec![
-                Span::styled(
-                    " Mastermind ",
-                    Style::default()
-                        .fg(theme.color(Token::Background, tier))
-                        .bg(theme.color(Token::Accent, tier))
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(format!(
-                    "  guess {}/{}  seed {}",
-                    self.history.len(),
-                    MAX_GUESSES,
-                    self.seed
-                )),
-            ]));
-        let inner = outer.inner(area);
-        frame.render_widget(outer, area);
-
-        let chunks = Layout::default()
-            .direction(LayoutDir::Vertical)
-            .constraints([
-                Constraint::Min(MAX_GUESSES as u16 + 4),
-                Constraint::Length(2),
+        let mut chrome = Chrome::new("Mastermind")
+            .stats(vec![
+                stat("guess", format!("{}/{}", self.history.len(), MAX_GUESSES)),
+                stat("seed", self.seed),
             ])
-            .split(inner);
+            .hints(vec![
+                hint("1-6", "set colour"),
+                hint(ui.pick("←→", "a/d"), "move peg"),
+                hint("enter", "submit"),
+                hint("x", "clear row"),
+                hint("q", "quit"),
+            ]);
+        chrome = match self.phase {
+            Phase::Guessing => chrome,
+            Phase::Won => chrome.status("CRACKED", Token::Success),
+            Phase::Lost => chrome.status("CODE HELD", Token::Hazard),
+        };
+        let content = chrome.render(frame, area, &ui);
 
-        // Render history rows (top) + pending row (bottom).
-        let mut lines: Vec<Line<'_>> = Vec::with_capacity(MAX_GUESSES + 2);
-        lines.push(Line::raw(""));
-        for (idx, (guess, fb)) in self.history.iter().enumerate() {
-            let mut spans: Vec<Span<'_>> = Vec::with_capacity(PEGS * 2 + 6);
-            spans.push(Span::styled(
-                format!(" {:>2}. ", idx + 1),
-                Style::default().fg(theme.color(Token::TextMuted, tier)),
-            ));
-            for &c in guess {
-                spans.push(peg_span(c, theme, tier));
-            }
-            spans.push(Span::raw("   "));
-            for _ in 0..fb.black {
-                spans.push(Span::styled(
-                    "● ".to_string(),
-                    Style::default()
-                        .fg(theme.color(Token::Success, tier))
-                        .add_modifier(Modifier::BOLD),
-                ));
-            }
-            for _ in 0..fb.white {
-                spans.push(Span::styled(
-                    "○ ".to_string(),
-                    Style::default()
-                        .fg(theme.color(Token::Warning, tier))
-                        .add_modifier(Modifier::BOLD),
-                ));
-            }
-            lines.push(Line::from(spans));
-        }
-
-        // Pending row (only while still guessing or just settled).
-        if self.phase == Phase::Guessing {
-            let mut spans: Vec<Span<'_>> = Vec::with_capacity(PEGS + 2);
-            spans.push(Span::styled(
-                "  ▶  ".to_string(),
-                Style::default()
-                    .fg(theme.color(Token::Accent, tier))
-                    .add_modifier(Modifier::BOLD),
-            ));
-            for (i, &c) in self.pending.iter().enumerate() {
-                let mut s = peg_span(c, theme, tier);
-                if i == self.cursor {
-                    s = Span::styled(s.content, s.style.add_modifier(Modifier::REVERSED));
-                }
-                spans.push(s);
-            }
-            lines.push(Line::raw(""));
-            lines.push(Line::from(spans));
-        }
-
-        // Reveal the secret on win/loss.
-        if self.phase != Phase::Guessing {
-            let mut spans: Vec<Span<'_>> = Vec::with_capacity(PEGS + 2);
-            spans.push(Span::styled(
-                "  KEY".to_string(),
-                Style::default()
-                    .fg(theme.color(Token::Accent, tier))
-                    .add_modifier(Modifier::BOLD),
-            ));
-            spans.push(Span::raw(" "));
-            for &c in &self.secret {
-                spans.push(peg_span(c, theme, tier));
-            }
-            lines.push(Line::raw(""));
-            lines.push(Line::from(spans));
-        }
-
-        frame.render_widget(
-            Paragraph::new(lines).alignment(Alignment::Center),
-            chunks[0],
+        let stage = widgets::center(content, stage_w, stage_h);
+        self.render_sheet(
+            frame,
+            Rect {
+                width: SHEET_W,
+                ..stage
+            },
+            &ui,
+        );
+        render_legend(
+            frame,
+            Rect {
+                x: stage.x + SHEET_W + 1,
+                width: LEGEND_W,
+                ..stage
+            },
+            &ui,
         );
 
-        let hud_text = match self.phase {
-            Phase::Guessing => "[ 1-6 set color  ·  ←/→ move cursor  ·  Backspace clear  ·  Enter submit  ·  X clear row  ·  Q quit ]".to_string(),
-            Phase::Won => format!(
-                "[ CRACKED in {} guesses!  ·  Enter / Space new game  ·  Q quit ]",
-                self.history.len()
-            ),
-            Phase::Lost => "[ OUT OF GUESSES  ·  Enter / Space new game  ·  Q quit ]".to_string(),
-        };
-        let hud_color = match self.phase {
-            Phase::Won => theme.color(Token::Success, tier),
-            Phase::Lost => theme.color(Token::Hazard, tier),
-            Phase::Guessing => theme.color(Token::TextMuted, tier),
-        };
-        frame.render_widget(
-            Paragraph::new(hud_text)
-                .style(Style::default().fg(hud_color))
-                .alignment(Alignment::Center),
-            chunks[1],
-        );
+        match self.phase {
+            Phase::Won => Overlay::new("Cracked", Token::Success)
+                .line(
+                    format!("Code broken in {} guesses", self.history.len()),
+                    ui.bold(Token::Accent),
+                )
+                .line("", ui.fg(Token::Text))
+                .line("R for a new code  ·  Q to quit", ui.fg(Token::TextMuted))
+                .render(frame, content, &ui),
+            Phase::Lost => Overlay::new("Code Held", Token::Hazard)
+                .line("Out of guesses. The code was", ui.fg(Token::TextMuted))
+                .raw(Line::from(
+                    self.secret
+                        .iter()
+                        .map(|c| peg(*c, &ui, false))
+                        .collect::<Vec<_>>(),
+                ))
+                .line("", ui.fg(Token::Text))
+                .line("R for a new code  ·  Q to quit", ui.fg(Token::TextMuted))
+                .render(frame, content, &ui),
+            Phase::Guessing => {}
+        }
     }
 }
 
-fn peg_span(c: u8, theme: &arcade_ui::theme::Theme, tier: arcade_ui::ColorTier) -> Span<'_> {
+/// Guess sheet: row number, four pegs, then the black/white feedback.
+const SHEET_W: u16 = 4 + (PEGS as u16) * 3 + 2 + (PEGS as u16) * 2;
+/// Width of the colour legend column.
+const LEGEND_W: u16 = 16;
+
+impl Mastermind {
+    /// The guess sheet, oldest at the top, with the working row highlighted.
+    fn render_sheet(&self, frame: &mut Frame<'_>, area: Rect, ui: &Ui<'_>) {
+        let block = panel(ui, "guesses");
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+
+        let mut lines: Vec<Line<'_>> = Vec::with_capacity(MAX_GUESSES);
+        for row in 0..MAX_GUESSES {
+            let active = row == self.history.len() && self.phase == Phase::Guessing;
+            let mut spans = vec![Span::styled(
+                format!("{:>2} ", row + 1),
+                ui.fg(if active {
+                    Token::Accent
+                } else {
+                    Token::Disabled
+                }),
+            )];
+            if let Some((guess, fb)) = self.history.get(row) {
+                spans.extend(guess.iter().map(|c| peg(*c, ui, false)));
+                spans.push(Span::raw("  "));
+                for _ in 0..fb.black {
+                    spans.push(Span::styled(ui.pick("● ", "# "), ui.bold(Token::Success)));
+                }
+                for _ in 0..fb.white {
+                    spans.push(Span::styled(ui.pick("○ ", "o "), ui.bold(Token::Warning)));
+                }
+                for _ in 0..(PEGS as u8 - fb.black - fb.white) {
+                    spans.push(Span::styled(ui.pick("· ", ". "), ui.fg(Token::Disabled)));
+                }
+            } else if active {
+                spans.extend(
+                    self.pending
+                        .iter()
+                        .enumerate()
+                        .map(|(i, c)| peg(*c, ui, i == self.cursor)),
+                );
+            } else {
+                spans.extend(
+                    (0..PEGS).map(|_| Span::styled(ui.pick(" · ", " . "), ui.fg(Token::Disabled))),
+                );
+            }
+            lines.push(Line::from(spans));
+        }
+        frame.render_widget(Paragraph::new(lines), inner);
+    }
+}
+
+/// Legend for the six colours plus a reminder of what the feedback pegs
+/// mean — the rule people forget most often.
+fn render_legend(frame: &mut Frame<'_>, area: Rect, ui: &Ui<'_>) {
+    let block = panel(ui, "key");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let mut lines: Vec<Line<'_>> = (1..=COLORS)
+        .map(|c| {
+            Line::from(vec![
+                peg(c, ui, false),
+                Span::styled(format!(" press {c}"), ui.fg(Token::TextMuted)),
+            ])
+        })
+        .collect();
+    lines.push(Line::raw(""));
+    lines.push(Line::from(vec![
+        Span::styled(ui.pick("● ", "# "), ui.bold(Token::Success)),
+        Span::styled("right spot", ui.fg(Token::TextMuted)),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled(ui.pick("○ ", "o "), ui.bold(Token::Warning)),
+        Span::styled("right colour", ui.fg(Token::TextMuted)),
+    ]));
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// One coloured peg. `cursor` marks the slot the next keypress will fill.
+fn peg<'a>(c: u8, ui: &Ui<'_>, cursor: bool) -> Span<'a> {
     if c == 0 {
         return Span::styled(
-            " · ".to_string(),
-            Style::default().fg(theme.color(Token::TextMuted, tier)),
+            if cursor {
+                ui.pick(" ▁ ", " _ ")
+            } else {
+                ui.pick(" · ", " . ")
+            }
+            .to_string(),
+            Style::default()
+                .fg(ui.color(if cursor {
+                    Token::Accent
+                } else {
+                    Token::Disabled
+                }))
+                .bg(ui.color(if cursor {
+                    Token::Surface
+                } else {
+                    Token::Background
+                })),
         );
     }
-    Span::styled(
-        format!(" {c} "),
-        Style::default()
-            .fg(theme.color(Token::Background, tier))
-            .bg(theme.color(color_token(c), tier))
-            .add_modifier(Modifier::BOLD),
-    )
+    let mut style = Style::default()
+        .fg(ui.color(Token::Background))
+        .bg(ui.color(color_token(c)))
+        .add_modifier(Modifier::BOLD);
+    if cursor {
+        style = style.add_modifier(Modifier::UNDERLINED);
+    }
+    Span::styled(format!(" {c} "), style)
 }
 
 #[cfg(test)]

@@ -15,12 +15,13 @@
 use std::num::NonZeroU32;
 
 use arcade_core::{Action, AppEvent, KeyCode, Rng, SessionResult};
-use arcade_ui::ratatui::layout::{Alignment, Constraint, Direction as LayoutDir, Layout, Rect};
+use arcade_ui::ratatui::layout::Rect;
 use arcade_ui::ratatui::style::{Modifier, Style};
 use arcade_ui::ratatui::text::{Line, Span};
-use arcade_ui::ratatui::widgets::{Block, Borders, Paragraph};
+use arcade_ui::ratatui::widgets::Paragraph;
 use arcade_ui::ratatui::Frame;
 use arcade_ui::theme::Token;
+use arcade_ui::widgets::{self, hint, panel, stat, Chrome, Overlay, Ui};
 use arcade_ui::{record_session, RuntimeCtx, Screen, ScreenOutcome};
 
 const N: usize = 9;
@@ -327,113 +328,201 @@ impl Screen for Sudoku {
     }
 
     fn render(&mut self, frame: &mut Frame<'_>, area: Rect, ctx: &mut RuntimeCtx<'_>) {
-        let theme = ctx.theme;
-        let tier = ctx.settings.color_override.resolve(ctx.capabilities.color);
+        let ui = Ui::new(ctx);
+        let stage_w = GRID_W + 1 + TALLY_W;
+        if widgets::too_small(frame, area, &ui, stage_w + 2, GRID_H + 4) {
+            return;
+        }
 
-        let outer = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(theme.color(Token::Border, tier)))
-            .title(Line::from(vec![
-                Span::styled(
-                    " Sudoku ",
-                    Style::default()
-                        .fg(theme.color(Token::Background, tier))
-                        .bg(theme.color(Token::Accent, tier))
-                        .add_modifier(Modifier::BOLD),
+        let filled = self.grid.iter().flatten().filter(|v| **v != 0).count();
+        let mut chrome = Chrome::new("Sudoku")
+            .stats(vec![
+                stat("filled", format!("{filled}/81")),
+                stat(
+                    "puzzle",
+                    format!("{}/{}", self.puzzle_idx + 1, PUZZLES.len()),
                 ),
-                Span::raw(format!(
-                    "  puzzle {}/{}  seed {}",
-                    self.puzzle_idx + 1,
-                    PUZZLES.len(),
-                    self.seed
-                )),
-            ]));
-        let inner = outer.inner(area);
-        frame.render_widget(outer, area);
+                stat("seed", self.seed),
+            ])
+            .hints(vec![
+                hint(ui.pick("←↓↑→", "wasd"), "move"),
+                hint("1-9", "fill"),
+                hint("0", "clear"),
+                hint("r", "restart"),
+                hint("q", "quit"),
+            ]);
+        if self.phase == Phase::Won {
+            chrome = chrome.status("SOLVED", Token::Success);
+        }
+        let content = chrome.render(frame, area, &ui);
 
-        let chunks = Layout::default()
-            .direction(LayoutDir::Vertical)
-            .constraints([Constraint::Min((N as u16) + 6), Constraint::Length(2)])
-            .split(inner);
+        let stage = widgets::center(content, stage_w, GRID_H);
+        self.render_grid(
+            frame,
+            Rect {
+                width: GRID_W,
+                ..stage
+            },
+            &ui,
+        );
+        self.render_tally(
+            frame,
+            Rect {
+                x: stage.x + GRID_W + 1,
+                width: TALLY_W,
+                ..stage
+            },
+            &ui,
+        );
 
-        let mut lines: Vec<Line<'_>> = Vec::with_capacity(N + 4);
-        lines.push(Line::raw(""));
-        // Top frame row.
-        lines.push(Line::from(Span::styled(
-            "    ┌───────┬───────┬───────┐".to_string(),
-            Style::default().fg(theme.color(Token::Border, tier)),
-        )));
+        if self.phase == Phase::Won {
+            Overlay::new("Solved", Token::Success)
+                .line("Every row, column and box checks out.", ui.fg(Token::Text))
+                .line("", ui.fg(Token::Text))
+                .line(
+                    "N for the next puzzle  ·  Q to quit",
+                    ui.fg(Token::TextMuted),
+                )
+                .render(frame, content, &ui);
+        }
+    }
+}
+
+/// Grid geometry: `│` + nine 3-column cells + three box separators.
+const GRID_W: u16 = 1 + (N as u16) * 3 + 3;
+/// Nine rows plus the four horizontal rules.
+const GRID_H: u16 = N as u16 + 4;
+/// Width of the remaining-digits column.
+const TALLY_W: u16 = 15;
+
+impl Sudoku {
+    /// Draw the 9×9 grid with box rules, cursor, peer highlighting and
+    /// conflict marking.
+    fn render_grid(&self, frame: &mut Frame<'_>, area: Rect, ui: &Ui<'_>) {
+        let rule = ui.fg(Token::Border);
+        let (h, v, tl, tr, bl, br, tt, bt, lt, rt, cross) = if ui.unicode() {
+            ("─", "│", "┌", "┐", "└", "┘", "┬", "┴", "├", "┤", "┼")
+        } else {
+            ("-", "|", "+", "+", "+", "+", "+", "+", "+", "+", "+")
+        };
+        let bar = h.repeat(9);
+        let edge = |l: &str, mid: &str, r: &str| {
+            Line::from(Span::styled(
+                format!("{l}{bar}{mid}{bar}{mid}{bar}{r}"),
+                rule,
+            ))
+        };
+
+        let cursor_digit = self.grid[self.cy][self.cx];
+        let mut lines: Vec<Line<'_>> = Vec::with_capacity(usize::from(GRID_H));
+        lines.push(edge(tl, tt, tr));
         for y in 0..N {
             let mut spans: Vec<Span<'_>> = Vec::with_capacity(N + 4);
-            spans.push(Span::raw("    "));
-            spans.push(Span::styled(
-                "│".to_string(),
-                Style::default().fg(theme.color(Token::Border, tier)),
-            ));
+            spans.push(Span::styled(v, rule));
             for x in 0..N {
-                let v = self.grid[y][x];
-                let label = if v == 0 {
-                    " ".to_string()
-                } else {
-                    v.to_string()
-                };
-                let is_cursor = x == self.cx && y == self.cy && self.phase == Phase::Playing;
-                let is_given = self.given[y][x];
-                let conflict = self.cell_in_conflict(x, y);
-                let fg = if conflict {
-                    theme.color(Token::Hazard, tier)
-                } else if is_given {
-                    theme.color(Token::Text, tier)
-                } else {
-                    theme.color(Token::Accent, tier)
-                };
-                let mut style = Style::default().fg(fg);
-                if is_given {
-                    style = style.add_modifier(Modifier::BOLD);
-                }
-                if is_cursor {
-                    style = style.add_modifier(Modifier::REVERSED);
-                }
-                spans.push(Span::styled(format!(" {label} "), style));
-                if x == 2 || x == 5 || x == 8 {
-                    spans.push(Span::styled(
-                        "│".to_string(),
-                        Style::default().fg(theme.color(Token::Border, tier)),
-                    ));
+                spans.push(Span::styled(
+                    self.cell_text(x, y),
+                    self.cell_style(ui, x, y, cursor_digit),
+                ));
+                if x % BOX == BOX - 1 {
+                    spans.push(Span::styled(v, rule));
                 }
             }
             lines.push(Line::from(spans));
-            if matches!(y, 2 | 5) {
-                lines.push(Line::from(Span::styled(
-                    "    ├───────┼───────┼───────┤".to_string(),
-                    Style::default().fg(theme.color(Token::Border, tier)),
-                )));
+            if y % BOX == BOX - 1 && y != N - 1 {
+                lines.push(edge(lt, cross, rt));
             }
         }
-        lines.push(Line::from(Span::styled(
-            "    └───────┴───────┴───────┘".to_string(),
-            Style::default().fg(theme.color(Token::Border, tier)),
-        )));
-        frame.render_widget(
-            Paragraph::new(lines).alignment(Alignment::Center),
-            chunks[0],
-        );
+        lines.push(edge(bl, bt, br));
+        frame.render_widget(Paragraph::new(lines), area);
+    }
 
-        let hud_text = match self.phase {
-            Phase::Playing => "[ arrows/WASD/hjkl move  ·  1-9 fill  ·  0/Space/Backspace clear  ·  R restart  ·  Q quit ]"
-                .to_string(),
-            Phase::Won => "[ SOLVED!  ·  N next puzzle  ·  R restart  ·  Q quit ]".to_string(),
+    fn cell_text(&self, x: usize, y: usize) -> String {
+        match self.grid[y][x] {
+            0 => "   ".to_string(),
+            v => format!(" {v} "),
+        }
+    }
+
+    /// Cell styling encodes four things at once: given vs. entered,
+    /// conflicting, under the cursor, and "shares a unit with the cursor".
+    /// The peer tint is what makes scanning for a placement quick.
+    fn cell_style(&self, ui: &Ui<'_>, x: usize, y: usize, cursor_digit: u8) -> Style {
+        let value = self.grid[y][x];
+        let is_cursor = x == self.cx && y == self.cy;
+        let is_peer =
+            x == self.cx || y == self.cy || (x / BOX == self.cx / BOX && y / BOX == self.cy / BOX);
+        let same_digit = value != 0 && value == cursor_digit;
+        let conflict = self.cell_in_conflict(x, y);
+
+        let fg = if is_cursor {
+            // On the highlighted cell the background carries the meaning,
+            // so the digit takes the readable inverse rather than its
+            // usual given/entered/conflict colour.
+            Token::Background
+        } else if conflict {
+            Token::Hazard
+        } else if self.given[y][x] {
+            Token::Text
+        } else {
+            Token::Accent
         };
-        let hud_color = match self.phase {
-            Phase::Won => theme.color(Token::Success, tier),
-            Phase::Playing => theme.color(Token::TextMuted, tier),
+        let bg = if is_cursor {
+            Token::Cursor
+        } else if is_peer || same_digit {
+            Token::Surface
+        } else {
+            Token::Background
         };
-        frame.render_widget(
-            Paragraph::new(hud_text)
-                .style(Style::default().fg(hud_color))
-                .alignment(Alignment::Center),
-            chunks[1],
-        );
+        let mut style = Style::default().fg(ui.color(fg)).bg(ui.color(bg));
+        if self.given[y][x] || is_cursor {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        // Every other copy of the digit under the cursor gets underlined,
+        // which is what makes "where else is this 7?" a glance, not a scan.
+        if same_digit && !is_cursor {
+            style = style.add_modifier(Modifier::UNDERLINED);
+        }
+        style
+    }
+
+    /// How many of each digit are still missing. Sudoku players count this
+    /// constantly; showing it removes the busywork.
+    fn render_tally(&self, frame: &mut Frame<'_>, area: Rect, ui: &Ui<'_>) {
+        let block = panel(ui, "left");
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+
+        let mut counts = [0u8; 10];
+        for v in self.grid.iter().flatten() {
+            counts[*v as usize] += 1;
+        }
+        let lines: Vec<Line<'_>> = (1..=9u8)
+            .map(|d| {
+                let left = 9 - counts[d as usize];
+                let token = match left {
+                    0 => Token::Disabled,
+                    1..=2 => Token::Success,
+                    _ => Token::Text,
+                };
+                Line::from(vec![
+                    Span::styled(format!(" {d} "), ui.bold(token)),
+                    Span::styled(
+                        if left == 0 {
+                            ui.pick("done", "done").to_string()
+                        } else {
+                            ui.pick("▪", "#").repeat(usize::from(left))
+                        },
+                        ui.fg(if left == 0 {
+                            Token::Disabled
+                        } else {
+                            Token::AccentAlt
+                        }),
+                    ),
+                ])
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), inner);
     }
 }
 
@@ -446,12 +535,7 @@ mod tests {
         let mut rng = Rng::from_seed(1);
         let s = Sudoku::new(&mut rng);
         // Each puzzle has at least 17 givens (the known minimum for a unique solution).
-        let givens = s
-            .given
-            .iter()
-            .flatten()
-            .filter(|g| **g)
-            .count();
+        let givens = s.given.iter().flatten().filter(|g| **g).count();
         assert!(givens >= 17, "sudoku puzzle had only {givens} givens");
     }
 
