@@ -33,18 +33,22 @@ pub mod runtime;
 pub mod settings;
 pub mod terminal;
 pub mod theme;
+pub mod widgets;
 
 pub use capabilities::{Capabilities, ColorTier};
 pub use glyph::Glyph;
 pub use hub::{GameFactory, HubMenu};
 pub use input::{spawn as spawn_input_thread, InputHandle};
+pub use keymap::{default_file as default_keymap_file, Keymap, KeymapFile, ScopeBindings};
 pub use paths::{atomic_write, Paths};
 pub use persistence::{GameStats, State, STATE_VERSION};
 pub use runtime::{record_session, Runtime, RuntimeConfig, RuntimeCtx, Screen, ScreenOutcome};
-pub use keymap::{default_file as default_keymap_file, Keymap, KeymapFile, ScopeBindings};
 pub use settings::{ColorOverride, GlyphMode, Settings, SETTINGS_VERSION};
+pub use terminal::{
+    init as terminal_init, restore as terminal_restore, ArcadeTerminal, TerminalGuard,
+};
 pub use theme::{Palette, Theme, ThemeRegistry, Token};
-pub use terminal::{init as terminal_init, restore as terminal_restore, ArcadeTerminal, TerminalGuard};
+pub use widgets::{hint, panel, stat, stat_in, Board, Chrome, Face, Hint, Overlay, Stat, Ui};
 
 /// Re-export of [`ratatui`] so games and the CLI can pull every render
 /// type from a single dependency. Pin the version in arcade-ui, not in
