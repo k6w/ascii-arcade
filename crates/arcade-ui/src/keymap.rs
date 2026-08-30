@@ -146,7 +146,18 @@ fn compile_scope(
         for s in *strings {
             match s.parse::<KeyBinding>() {
                 Ok(binding) => {
-                    entry.insert(binding.event(), *action);
+                    // Binding one key to two actions in the same scope used
+                    // to silently keep whichever was compiled last, which is
+                    // how `Space` stopped hard-dropping in Tetris. Report it
+                    // instead: the file is ambiguous and only the author can
+                    // say which action they meant.
+                    if let Some(existing) = entry.insert(binding.event(), *action) {
+                        if existing != *action {
+                            errors.push(format!(
+                                "[{scope}] {s} is bound to both {existing:?} and {action:?}"
+                            ));
+                        }
+                    }
                 }
                 Err(e) => {
                     errors.push(format!("[{scope}] {s}: {e}"));
@@ -169,8 +180,10 @@ pub fn default_file() -> KeymapFile {
             move_right: v(&["Right", "l", "d"]),
             rotate: v(&["x", "Shift+r"]),
             rotate_ccw: v(&["z"]),
-            drop: v(&["Down"]),
-            hard_drop: v(&["Space"]),
+            // `drop` and `hard_drop` live in the Tetris scope, not here:
+            // globally, Down must stay MoveDown and Space must stay Confirm.
+            drop: Vec::new(),
+            hard_drop: Vec::new(),
             hold: v(&["c"]),
             confirm: v(&["Enter", "Space"]),
             cancel: v(&["Esc", "Backspace"]),
@@ -185,7 +198,14 @@ pub fn default_file() -> KeymapFile {
             open_scores: v(&["F2"]),
             open_settings: v(&["F3"]),
         },
-        scopes: HashMap::new(),
+        scopes: HashMap::from([(
+            "tetris".to_string(),
+            ScopeBindings {
+                drop: v(&["Down"]),
+                hard_drop: v(&["Space"]),
+                ..ScopeBindings::default()
+            },
+        )]),
     }
 }
 
@@ -217,15 +237,22 @@ pub fn save(paths: &Paths, file: &KeymapFile) -> arcade_core::Result<()> {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use arcade_core::{KeyCode, KeyModifiers};
 
     fn ev_char(c: char) -> KeyEvent {
-        KeyEvent { code: KeyCode::Char(c), modifiers: KeyModifiers::NONE }
+        KeyEvent {
+            code: KeyCode::Char(c),
+            modifiers: KeyModifiers::NONE,
+        }
     }
 
     fn ev(code: KeyCode) -> KeyEvent {
-        KeyEvent { code, modifiers: KeyModifiers::NONE }
+        KeyEvent {
+            code,
+            modifiers: KeyModifiers::NONE,
+        }
     }
 
     #[test]
@@ -236,7 +263,10 @@ mod tests {
         assert_eq!(km.resolve("default", ev_char('k')), Some(Action::MoveUp));
         assert_eq!(km.resolve("default", ev_char('w')), Some(Action::MoveUp));
         // Some others.
-        assert_eq!(km.resolve("default", ev(KeyCode::Enter)), Some(Action::Confirm));
+        assert_eq!(
+            km.resolve("default", ev(KeyCode::Enter)),
+            Some(Action::Confirm)
+        );
         assert_eq!(km.resolve("default", ev_char('q')), Some(Action::QuitGame));
     }
 
@@ -251,7 +281,10 @@ mod tests {
     fn scope_overrides_default() {
         let mut file = default_file();
         // In Snake, 'w' should not move up — make it the restart key instead.
-        let snake = ScopeBindings { restart: v(&["w"]), ..ScopeBindings::default() };
+        let snake = ScopeBindings {
+            restart: v(&["w"]),
+            ..ScopeBindings::default()
+        };
         file.scopes.insert("snake".into(), snake);
 
         let km = Keymap::compile(&file).unwrap();
@@ -263,7 +296,10 @@ mod tests {
     #[test]
     fn unknown_binding_string_surfaces_as_error() {
         let file = KeymapFile {
-            default: ScopeBindings { move_up: v(&["Quux+Up"]), ..ScopeBindings::default() },
+            default: ScopeBindings {
+                move_up: v(&["Quux+Up"]),
+                ..ScopeBindings::default()
+            },
             ..KeymapFile::default()
         };
         let err = Keymap::compile(&file).unwrap_err();
@@ -279,7 +315,73 @@ mod tests {
         let km1 = Keymap::compile(&file).unwrap();
         let km2 = Keymap::compile(&parsed).unwrap();
         for &c in &['k', 'w', 'h', 'a', 'q', 'p', 'r'] {
-            assert_eq!(km1.resolve("default", ev_char(c)), km2.resolve("default", ev_char(c)));
+            assert_eq!(
+                km1.resolve("default", ev_char(c)),
+                km2.resolve("default", ev_char(c))
+            );
         }
+    }
+}
+
+#[cfg(test)]
+mod default_keymap_tests {
+    use super::*;
+    use arcade_core::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent {
+            code,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn shipped_defaults_have_no_ambiguous_bindings() {
+        // Guards the class of bug where one key was compiled to two
+        // actions and the surviving one depended on field order.
+        Keymap::compile(&default_file()).expect("default keymap must be unambiguous");
+    }
+
+    #[test]
+    fn arrows_move_everywhere() {
+        let km = Keymap::compile(&default_file()).unwrap();
+        assert_eq!(
+            km.resolve("sudoku", key(KeyCode::Down)),
+            Some(Action::MoveDown)
+        );
+        assert_eq!(
+            km.resolve("2048", key(KeyCode::Down)),
+            Some(Action::MoveDown)
+        );
+        assert_eq!(km.resolve("hub", key(KeyCode::Up)), Some(Action::MoveUp));
+    }
+
+    #[test]
+    fn space_confirms_except_in_tetris_where_it_hard_drops() {
+        let km = Keymap::compile(&default_file()).unwrap();
+        let space = key(KeyCode::Char(' '));
+        assert_eq!(km.resolve("hub", space), Some(Action::Confirm));
+        assert_eq!(km.resolve("minesweeper", space), Some(Action::Confirm));
+        assert_eq!(km.resolve("tetris", space), Some(Action::HardDrop));
+        // Down soft-drops in Tetris but still resolves; both map to the
+        // same handler there.
+        assert_eq!(km.resolve("tetris", key(KeyCode::Down)), Some(Action::Drop));
+    }
+
+    #[test]
+    fn conflicting_user_bindings_are_reported() {
+        let file = KeymapFile {
+            default: ScopeBindings {
+                confirm: v(&["Space"]),
+                hard_drop: v(&["Space"]),
+                ..ScopeBindings::default()
+            },
+            scopes: HashMap::new(),
+        };
+        let err = Keymap::compile(&file).unwrap_err().to_string();
+        assert!(
+            err.contains("Space is bound to both"),
+            "unexpected error: {err}"
+        );
     }
 }
