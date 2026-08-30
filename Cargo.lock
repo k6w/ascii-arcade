@@ -36,6 +36,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "arcade-shots"
+version = "0.1.0"
+dependencies = [
+ "arcade-core",
+ "arcade-games",
+ "arcade-ui",
+ "ratatui",
+]
+
+[[package]]
 name = "arcade-ui"
 version = "0.1.0"
 dependencies = [

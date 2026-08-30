@@ -5,6 +5,7 @@ members = [
     "crates/arcade-ui",
     "crates/arcade-games",
     "crates/arcade-cli",
+    "crates/arcade-shots",
 ]
 
 default-members = ["crates/arcade-cli"]
