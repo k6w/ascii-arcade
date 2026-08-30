@@ -188,9 +188,7 @@ impl Hangman {
         }
         glyphs[1][8] = rope;
         let ground = usize::from(GALLOWS_H) - 1;
-        for cell in &mut glyphs[ground] {
-            *cell = base;
-        }
+        glyphs[ground].fill(base);
         glyphs[ground][2] = if ui.unicode() { '╧' } else { '+' };
 
         // Body parts, in the order they are lost.
