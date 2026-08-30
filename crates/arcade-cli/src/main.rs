@@ -105,11 +105,7 @@ fn list_games() {
     let mut out = stdout.lock();
     let _ = writeln!(out, "ASCII Arcade — {} games registered", GAMES.len());
     let _ = writeln!(out);
-    let id_width = GAMES
-        .iter()
-        .map(|g| g.id.as_str().len())
-        .max()
-        .unwrap_or(8);
+    let id_width = GAMES.iter().map(|g| g.id.as_str().len()).max().unwrap_or(8);
     let title_width = GAMES.iter().map(|g| g.title.len()).max().unwrap_or(8);
     for g in GAMES {
         let _ = writeln!(
@@ -208,7 +204,11 @@ fn doctor() {
             let _ = writeln!(out, "config dir       : {}", paths.config_dir.display());
             let _ = writeln!(out, "data dir         : {}", paths.data_dir.display());
             let _ = writeln!(out, "cache dir        : {}", paths.cache_dir.display());
-            let _ = writeln!(out, "settings.toml    : {}", paths.settings_file().display());
+            let _ = writeln!(
+                out,
+                "settings.toml    : {}",
+                paths.settings_file().display()
+            );
             let _ = writeln!(out, "keymap.toml      : {}", paths.keymap_file().display());
             let _ = writeln!(out, "state.json       : {}", paths.state_file().display());
             let _ = writeln!(out);
@@ -218,11 +218,7 @@ fn doctor() {
                 .unwrap_or_default();
             let _ = writeln!(out, "active theme     : {}", settings.theme);
             let _ = writeln!(out, "glyph mode       : {:?}", settings.glyphs);
-            let _ = writeln!(
-                out,
-                "color override   : {:?}",
-                settings.color_override
-            );
+            let _ = writeln!(out, "color override   : {:?}", settings.color_override);
             let resolved = settings.color_override.resolve(caps.color);
             let _ = writeln!(out, "resolved color   : {resolved:?}");
             let _ = writeln!(out, "render fps cap   : {}", settings.render_fps);
@@ -241,7 +237,9 @@ fn doctor() {
     let registry = ThemeRegistry::bundled();
     let _ = writeln!(out, "themes bundled   : {}", registry.all().len());
     for theme in registry.all() {
-        let _ = writeln!(out, "  - {}", theme.name);
+        // Print the slug alongside the display name: the slug is what goes
+        // in `settings.toml`, so it should be copy-pasteable from here.
+        let _ = writeln!(out, "  - {:<16} {}", theme.slug(), theme.name);
     }
     let _ = writeln!(out);
 

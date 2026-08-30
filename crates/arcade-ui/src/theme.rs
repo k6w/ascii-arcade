@@ -145,8 +145,7 @@ pub struct Theme {
 impl Theme {
     /// Parse a theme TOML string.
     pub fn parse(text: &str) -> arcade_core::Result<Self> {
-        toml::from_str(text)
-            .map_err(|e| arcade_core::Error::config(format!("theme: {e}")))
+        toml::from_str(text).map_err(|e| arcade_core::Error::config(format!("theme: {e}")))
     }
 
     /// Pick the palette for the given color tier.
@@ -165,6 +164,34 @@ impl Theme {
     pub fn color(&self, token: Token, tier: ColorTier) -> Color {
         parse_color_string(self.palette(tier).raw(token)).unwrap_or(Color::Reset)
     }
+
+    /// Kebab-case identifier derived from [`Theme::name`], e.g.
+    /// `"Gruvbox Dark"` -> `"gruvbox-dark"`. This is the form used in
+    /// `settings.toml`, on the CLI, and in the in-hub theme picker.
+    #[must_use]
+    pub fn slug(&self) -> String {
+        slugify(&self.name)
+    }
+}
+
+/// Lowercase and collapse every run of non-alphanumeric characters into a
+/// single dash, so `"Okabe-Ito"`, `"okabe ito"`, and `"OKABE_ITO"` all name
+/// the same theme.
+fn slugify(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut pending_dash = false;
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() {
+            if pending_dash && !out.is_empty() {
+                out.push('-');
+            }
+            pending_dash = false;
+            out.push(c.to_ascii_lowercase());
+        } else {
+            pending_dash = true;
+        }
+    }
+    out
 }
 
 /// Parse one of:
@@ -225,11 +252,26 @@ impl ThemeRegistry {
     #[must_use]
     pub fn bundled() -> Self {
         let bundled: &[(&str, &str)] = &[
-            ("solarized-dark", include_str!("../../../assets/themes/solarized-dark.toml")),
-            ("solarized-light", include_str!("../../../assets/themes/solarized-light.toml")),
-            ("gruvbox-dark", include_str!("../../../assets/themes/gruvbox-dark.toml")),
-            ("dracula", include_str!("../../../assets/themes/dracula.toml")),
-            ("okabe-ito", include_str!("../../../assets/themes/okabe-ito.toml")),
+            (
+                "solarized-dark",
+                include_str!("../../../assets/themes/solarized-dark.toml"),
+            ),
+            (
+                "solarized-light",
+                include_str!("../../../assets/themes/solarized-light.toml"),
+            ),
+            (
+                "gruvbox-dark",
+                include_str!("../../../assets/themes/gruvbox-dark.toml"),
+            ),
+            (
+                "dracula",
+                include_str!("../../../assets/themes/dracula.toml"),
+            ),
+            (
+                "okabe-ito",
+                include_str!("../../../assets/themes/okabe-ito.toml"),
+            ),
             ("mono", include_str!("../../../assets/themes/mono.toml")),
         ];
         let themes: Vec<Theme> = bundled
@@ -242,10 +284,13 @@ impl ThemeRegistry {
         Self { themes }
     }
 
-    /// Look up a theme by name (case-insensitive on the name field).
+    /// Look up a theme by display name or slug. Both `"Gruvbox Dark"` and
+    /// `"gruvbox-dark"` resolve to the same theme, so a name copied out of
+    /// the theme picker works verbatim in `settings.toml`.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&Theme> {
-        self.themes.iter().find(|t| t.name.eq_ignore_ascii_case(name))
+        let wanted = slugify(name);
+        self.themes.iter().find(|t| slugify(&t.name) == wanted)
     }
 
     /// Default theme: gruvbox-dark (matches Settings::default()).
@@ -254,6 +299,20 @@ impl ThemeRegistry {
         self.get("gruvbox-dark")
             .or_else(|| self.themes.first())
             .expect("registry must contain at least one theme")
+    }
+
+    /// Slug of every bundled theme, in load order. Drives the theme picker
+    /// and `arcade doctor`.
+    #[must_use]
+    pub fn slugs(&self) -> Vec<String> {
+        self.themes.iter().map(Theme::slug).collect()
+    }
+
+    /// Index of the theme matching `name`, for cycling in the picker.
+    #[must_use]
+    pub fn index_of(&self, name: &str) -> Option<usize> {
+        let wanted = slugify(name);
+        self.themes.iter().position(|t| slugify(&t.name) == wanted)
     }
 
     /// All bundled themes in load order.
@@ -267,7 +326,10 @@ impl std::fmt::Debug for ThemeRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ThemeRegistry")
             .field("count", &self.themes.len())
-            .field("names", &self.themes.iter().map(|t| &t.name).collect::<Vec<_>>())
+            .field(
+                "names",
+                &self.themes.iter().map(|t| &t.name).collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -278,7 +340,10 @@ mod tests {
 
     #[test]
     fn parses_hex_color() {
-        assert_eq!(parse_color_string("#ff8800"), Some(Color::Rgb(0xff, 0x88, 0x00)));
+        assert_eq!(
+            parse_color_string("#ff8800"),
+            Some(Color::Rgb(0xff, 0x88, 0x00))
+        );
         assert_eq!(parse_color_string("#abc"), None);
         assert_eq!(parse_color_string("#zzzzzz"), None);
     }
@@ -296,6 +361,48 @@ mod tests {
         assert_eq!(parse_color_string("BRIGHT_RED"), Some(Color::LightRed));
         assert_eq!(parse_color_string("grey"), Some(Color::Gray));
         assert_eq!(parse_color_string("xxx"), None);
+    }
+
+    #[test]
+    fn slugs_are_kebab_case() {
+        assert_eq!(slugify("Gruvbox Dark"), "gruvbox-dark");
+        assert_eq!(slugify("Okabe-Ito"), "okabe-ito");
+        assert_eq!(slugify("  Solarized   Light  "), "solarized-light");
+        assert_eq!(slugify("Mono"), "mono");
+    }
+
+    #[test]
+    fn lookup_accepts_slug_and_display_name() {
+        let r = ThemeRegistry::bundled();
+        // Regression: settings.toml ships `theme = "gruvbox-dark"`, which
+        // must resolve even though the theme's display name has a space.
+        assert_eq!(
+            r.get("gruvbox-dark").map(|t| t.name.as_str()),
+            Some("Gruvbox Dark")
+        );
+        assert_eq!(
+            r.get("Gruvbox Dark").map(|t| t.name.as_str()),
+            Some("Gruvbox Dark")
+        );
+        assert_eq!(
+            r.get("okabe-ito").map(|t| t.name.as_str()),
+            Some("Okabe-Ito")
+        );
+        assert!(r.get("nope").is_none());
+    }
+
+    #[test]
+    fn default_theme_is_gruvbox_not_a_fallback() {
+        let r = ThemeRegistry::bundled();
+        assert_eq!(r.default_theme().slug(), "gruvbox-dark");
+    }
+
+    #[test]
+    fn every_bundled_slug_round_trips_through_get() {
+        let r = ThemeRegistry::bundled();
+        for slug in r.slugs() {
+            assert!(r.get(&slug).is_some(), "slug {slug} did not resolve");
+        }
     }
 
     #[test]
