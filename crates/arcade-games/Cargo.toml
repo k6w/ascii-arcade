@@ -22,6 +22,6 @@ default = []
 chess-engine = []
 
 [dependencies]
-arcade-core = { path = "../arcade-core" }
-arcade-ui   = { path = "../arcade-ui" }
+arcade-core = { workspace = true }
+arcade-ui   = { workspace = true }
 # Per-game logic deps land in their respective Phase 7/8 commits.

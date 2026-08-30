@@ -16,7 +16,7 @@ categories = ["games", "command-line-interface"]
 workspace = true
 
 [dependencies]
-arcade-core       = { path = "../arcade-core", features = ["serde"] }
+arcade-core       = { workspace = true, features = ["serde"] }
 ratatui           = { workspace = true }
 crossterm         = { workspace = true }
 crossbeam-channel = { workspace = true }

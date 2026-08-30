@@ -11,7 +11,14 @@ targets = [
 
 [advisories]
 version = 2
-ignore = []
+ignore = [
+    # `paste` is unmaintained (the author archived it). We do not depend on
+    # it directly: it arrives through ratatui -> instability/strum, there is
+    # no upgrade that drops it, and the advisory is "unmaintained" rather
+    # than a vulnerability. Revisit when ratatui releases a version that has
+    # moved off it.
+    "RUSTSEC-2024-0436",
+]
 
 [licenses]
 version = 2

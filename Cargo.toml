@@ -45,6 +45,13 @@ struct_excessive_bools = "allow"
 too_many_lines = "allow"
 
 [workspace.dependencies]
+# Internal crates carry a version next to their path: a bare path dependency
+# is a wildcard requirement, which `[bans] wildcards = "deny"` rejects and
+# `cargo publish` will not accept either.
+arcade-core       = { path = "crates/arcade-core", version = "0.1.0" }
+arcade-ui         = { path = "crates/arcade-ui", version = "0.1.0" }
+arcade-games      = { path = "crates/arcade-games", version = "0.1.0" }
+
 thiserror         = "2"
 rand              = "0.9"
 rand_xoshiro      = "0.7"

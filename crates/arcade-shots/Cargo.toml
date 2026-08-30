@@ -18,7 +18,7 @@ name = "arcade-shots"
 path = "src/main.rs"
 
 [dependencies]
-arcade-core  = { path = "../arcade-core", features = ["serde"] }
-arcade-ui    = { path = "../arcade-ui" }
-arcade-games = { path = "../arcade-games" }
+arcade-core  = { workspace = true, features = ["serde"] }
+arcade-ui    = { workspace = true }
+arcade-games = { workspace = true }
 ratatui      = { workspace = true }

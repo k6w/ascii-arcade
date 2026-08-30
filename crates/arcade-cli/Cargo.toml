@@ -24,7 +24,7 @@ default = []
 chess-engine = ["arcade-games/chess-engine"]
 
 [dependencies]
-arcade-core  = { path = "../arcade-core" }
-arcade-ui    = { path = "../arcade-ui" }
-arcade-games = { path = "../arcade-games" }
+arcade-core  = { workspace = true }
+arcade-ui    = { workspace = true }
+arcade-games = { workspace = true }
 # clap and friends land in Phase 5.
